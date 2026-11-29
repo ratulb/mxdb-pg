@@ -1,0 +1,29 @@
+# AGENTS.md (mxdb-pg)
+
+`mxdb-pg` is the private PostgreSQL driver for `mxcore`. It depends on `https://github.com/ratulb/flare` at a pinned commit/tag; do not vendor flare code into this repo.
+
+## Boundaries
+
+- Flare changes belong in the flare fork: patch there, add tests, push a branch, and open an upstream PR to `ehsanmok/flare`. This repo only consumes a pinned flare commit/tag.
+- `src/ports.mojo` is flare-free. `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract reference.
+- Flare imports are confined to one adapter file, `src/net_flare.mojo` (or the per-package equivalent). Enforce: no `import flare` anywhere else.
+- Postgres wire codecs are sans-I/O: no flare/network imports in codec modules. Use caller-owned `List[UInt8]` output buffers and bounded state.
+- XML → schema/typed-table generation is owned elsewhere. The driver consumes generated type/OID metadata; it does not interpret XML.
+- The mxcore scheduler is an in-process struct, not a thread. Network code must not spawn, own, or directly mutate it; handlers enqueue commands and an mxcore-owned pump drives the struct.
+
+## Critical gaps to implement here
+
+- Raw SHA-256 and PBKDF2 for SCRAM: flare only provides HMAC-SHA256, base64url, random (`flare/crypto/__init__.mojo`). Check against RFC 7677 / public vectors.
+- Typed-table OID/value codecs, result rows, extended query flow, startup/auth, `ReadyForQuery`, error handling.
+- Connection/session pooling with caps, health checks, idempotency, and transaction state.
+
+## Remote actor material
+
+- `docs/REMOTE_ACTORS.md` is the receiver/sender protocol reference; `docs/NET_SPIKES.md`, `docs/NET_DISCUSSION.md`, and `docs/DECISIONS.md` are the spike/discussion/decision records.
+- `tools/remote_sim.py` is the verified deterministic reference: `python3 tools/remote_sim.py 300`.
+- Keep the durable outbox, authenticated `from`, tombstones, per-pair window, and single-Store-transaction acceptance rule. `ack_floor` tombstone GC and batching are still open.
+
+## Verification
+
+- New parser/codec requires a fuzz harness; new test file requires aggregate regeneration in whichever repo owns the Mojo test suite.
+- Do not add dependencies or FFI libraries without user sign-off.

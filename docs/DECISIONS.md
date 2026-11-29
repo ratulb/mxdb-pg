@@ -39,9 +39,10 @@ Design direction:
 ## Verification state
 
 - `tools/remote_sim.py 300` passes in `mxdb-pg`.
-- Mojo spikes N0–N7 have not been run yet.
-- Nothing has been committed or pushed from the local worktrees yet.
+- N0–N9 PASS (2026-11-29): `pixi run n-all` runs the full dependency/transport/auth/testing/wire gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
+- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, and simple-query parsing behind `Wire`.
+- No flare fork patch was needed.
 
 ## Next step
 
-Run N0: create a minimal `pixi.toml` in `mxdb-pg`, pin the current flare fork SHA, and compile/run a TCP echo plus HTTP hello on Mojo 1.2.0. Record the result in `docs/NET_SPIKES.md`. If it passes, proceed with N1/N2/N3 for the Postgres path.
+Proceed to the typed-table layer: consume generated table metadata, map DataRow text values to typed columns, and keep mxcore scheduler access behind the command/completion boundary.

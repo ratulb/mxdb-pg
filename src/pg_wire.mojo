@@ -1,0 +1,351 @@
+from src.ports import Wire
+from src.scram import (
+    ScramState,
+    scram_client_first,
+    scram_client_final,
+    scram_verify_server_final,
+)
+
+
+@fieldwise_init
+struct PgConfig(Copyable, Movable):
+    var host: String
+    var user: String
+    var database: String
+    var password: String
+    var nonce: String
+    var require_tls: Bool
+
+
+@fieldwise_init
+struct PgValue(Copyable, ImplicitlyCopyable, Movable):
+    var is_null: Bool
+    var text: String
+
+
+struct PgResult(Movable):
+    var fields: List[String]
+    var rows: List[List[PgValue]]
+
+    def __init__(out self):
+        self.fields = List[String]()
+        self.rows = List[List[PgValue]]()
+
+
+struct PgMessage(Movable):
+    var tag: UInt8
+    var body: List[UInt8]
+
+    def __init__(out self, tag: UInt8, var body: List[UInt8]):
+        self.tag = tag
+        self.body = body^
+
+
+def _put_i32(mut buf: List[UInt8], value: Int):
+    var v = UInt32(value)
+    buf.append(UInt8(Int(v >> UInt32(24)) & 0xFF))
+    buf.append(UInt8(Int(v >> UInt32(16)) & 0xFF))
+    buf.append(UInt8(Int(v >> UInt32(8)) & 0xFF))
+    buf.append(UInt8(Int(v) & 0xFF))
+
+
+def _be16(data: Span[UInt8, _], off: Int) raises -> Int:
+    if off + 2 > len(data):
+        raise Error("postgres: truncated 16-bit field")
+    return (Int(data[off]) << 8) | Int(data[off + 1])
+
+
+def _be32(data: Span[UInt8, _], off: Int) raises -> Int:
+    if off + 4 > len(data):
+        raise Error("postgres: truncated 32-bit field")
+    return (
+        (Int(data[off]) << 24)
+        | (Int(data[off + 1]) << 16)
+        | (Int(data[off + 2]) << 8)
+        | Int(data[off + 3])
+    )
+
+
+def _be32_len(data: Span[UInt8, _], off: Int) raises -> Int:
+    if off + 4 > len(data):
+        raise Error("postgres: truncated length field")
+    if (
+        data[off] == UInt8(255)
+        and data[off + 1] == UInt8(255)
+        and data[off + 2] == UInt8(255)
+        and data[off + 3] == UInt8(255)
+    ):
+        return -1
+    return _be32(data, off)
+
+
+def _bytes(s: String) -> List[UInt8]:
+    var out = List[UInt8](capacity=s.byte_length())
+    for b in s.as_bytes():
+        out.append(b)
+    return out^
+
+
+def _text(data: Span[UInt8, _]) -> String:
+    var out = List[UInt8](capacity=len(data))
+    for b in data:
+        out.append(b)
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _text_from(data: Span[UInt8, _], off: Int) raises -> String:
+    if off < 0 or off > len(data):
+        raise Error("postgres: invalid string offset")
+    var out = List[UInt8](capacity=len(data) - off)
+    for i in range(off, len(data)):
+        out.append(data[i])
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _cstring(s: String) -> List[UInt8]:
+    var out = _bytes(s)
+    out.append(UInt8(0))
+    return out^
+
+
+def _read_cstring(data: Span[UInt8, _], off: Int) raises -> Tuple[String, Int]:
+    var i = off
+    while i < len(data) and data[i] != UInt8(0):
+        i += 1
+    if i >= len(data):
+        raise Error("postgres: unterminated string field")
+    var value = _text(data[off:i])
+    return (value^, i + 1)
+
+
+def _sanitize(s: String) -> String:
+    var out = List[UInt8](capacity=s.byte_length())
+    for b in s.as_bytes():
+        if b < UInt8(32) or b > UInt8(126):
+            continue
+        out.append(b)
+        if len(out) >= 200:
+            break
+    return String(unsafe_from_utf8=Span[UInt8, _](out))
+
+
+def _error_text(body: Span[UInt8, _]) raises -> String:
+    var i = 0
+    var message = String("postgres: server error")
+    while i < len(body):
+        var code = body[i]
+        i += 1
+        var value, next_off = _read_cstring(body, i)
+        i = next_off
+        if code == UInt8(77):
+            message = String("postgres: ") + _sanitize(value)
+    return message^
+
+
+def _framed(body: Span[UInt8, _]) -> List[UInt8]:
+    var out = List[UInt8](capacity=len(body) + 4)
+    _put_i32(out, len(body) + 4)
+    for b in body:
+        out.append(b)
+    return out^
+
+
+def _message(tag: UInt8, body: Span[UInt8, _]) -> List[UInt8]:
+    var out = List[UInt8](capacity=len(body) + 5)
+    out.append(tag)
+    for b in _framed(body):
+        out.append(b)
+    return out^
+
+
+struct PgClient[W: Wire & Deinitable & Movable](Movable):
+    var wire: Self.W
+    var pending: List[UInt8]
+    var offset: Int
+    var timeout_ms: Int
+
+    def __init__(out self, var wire: Self.W, timeout_ms: Int = 5000):
+        self.wire = wire^
+        self.pending = List[UInt8]()
+        self.offset = 0
+        self.timeout_ms = timeout_ms
+
+    def _read_exact(mut self, n: Int) raises -> List[UInt8]:
+        var out = List[UInt8](capacity=n)
+        while len(out) < n:
+            var available = len(self.pending) - self.offset
+            if available > 0:
+                var take = available
+                if take > n - len(out):
+                    take = n - len(out)
+                for i in range(take):
+                    out.append(self.pending[self.offset + i])
+                self.offset += take
+            else:
+                self.pending.clear()
+                self.offset = 0
+                var got = self.wire.read_some(
+                    self.pending, 4096, self.timeout_ms
+                )
+                if got == 0:
+                    raise Error("postgres: connection closed")
+        return out^
+
+    def _read_message(mut self) raises -> PgMessage:
+        var header = self._read_exact(5)
+        var tag = header[0]
+        var size = _be32(header, 1)
+        if size < 4:
+            raise Error("postgres: invalid message length")
+        var body = self._read_exact(size - 4)
+        return PgMessage(tag, body^)
+
+    def _write(mut self, tag: UInt8, body: Span[UInt8, _]) raises:
+        var msg = _message(tag, body)
+        self.wire.write_all(Span[UInt8, _](msg), self.timeout_ms)
+
+    def connect(mut self, config: PgConfig) raises:
+        var ssl_request = List[UInt8](capacity=8)
+        _put_i32(ssl_request, 8)
+        _put_i32(ssl_request, 80877103)
+        self.wire.write_all(Span[UInt8, _](ssl_request), self.timeout_ms)
+        var reply = self._read_exact(1)
+        if reply[0] == UInt8(83):
+            self.wire.upgrade_tls(config.host)
+        elif reply[0] == UInt8(78):
+            if config.require_tls:
+                raise Error("postgres: TLS required by client")
+        else:
+            raise Error("postgres: invalid SSLRequest response")
+
+        var startup = List[UInt8]()
+        _put_i32(startup, 196608)
+        for b in _cstring("user"):
+            startup.append(b)
+        for b in _cstring(config.user):
+            startup.append(b)
+        for b in _cstring("database"):
+            startup.append(b)
+        for b in _cstring(config.database):
+            startup.append(b)
+        startup.append(UInt8(0))
+        var framed = _framed(Span[UInt8, _](startup))
+        self.wire.write_all(Span[UInt8, _](framed), self.timeout_ms)
+        self._authenticate(config)
+
+    def _authenticate(mut self, config: PgConfig) raises:
+        var auth_ok = False
+        var expected_signature = String("")
+        var scram_state = Optional[ScramState]()
+        while True:
+            var msg = self._read_message()
+            if msg.tag == UInt8(69):
+                raise Error(_error_text(Span[UInt8, _](msg.body)))
+            if (
+                msg.tag == UInt8(83)
+                or msg.tag == UInt8(75)
+                or msg.tag == UInt8(78)
+            ):
+                continue
+            if msg.tag == UInt8(90):
+                if not auth_ok:
+                    raise Error("postgres: ready before authentication")
+                return
+            if msg.tag != UInt8(82):
+                raise Error(
+                    "postgres: unexpected message during authentication"
+                )
+            var code = _be32(Span[UInt8, _](msg.body), 0)
+            if code == 0:
+                auth_ok = True
+            elif code == 10:
+                var i = 4
+                var found = False
+                while i < len(msg.body):
+                    var mechanism, next_off = _read_cstring(
+                        Span[UInt8, _](msg.body), i
+                    )
+                    i = next_off
+                    if mechanism == "SCRAM-SHA-256":
+                        found = True
+                if not found:
+                    raise Error("postgres: SCRAM-SHA-256 not offered")
+                var first, client_state = scram_client_first(
+                    config.user, config.nonce
+                )
+                scram_state = Optional(client_state)
+                var initial = _cstring("SCRAM-SHA-256")
+                _put_i32(initial, first.byte_length())
+                for b in _bytes(first):
+                    initial.append(b)
+                self._write(UInt8(112), Span[UInt8, _](initial))
+            elif code == 11:
+                if not scram_state:
+                    raise Error("postgres: unexpected SCRAM continue message")
+                var server_first = _text_from(Span[UInt8, _](msg.body), 4)
+                var final, signature = scram_client_final(
+                    scram_state.value(), config.password, server_first
+                )
+                expected_signature = signature
+                var response = _bytes(final)
+                self._write(UInt8(112), Span[UInt8, _](response))
+            elif code == 12:
+                if expected_signature.byte_length() == 0:
+                    raise Error("postgres: unexpected SCRAM final message")
+                var server_final = _text_from(Span[UInt8, _](msg.body), 4)
+                scram_verify_server_final(server_final, expected_signature)
+            else:
+                raise Error("postgres: unsupported authentication method")
+
+    def query_simple(mut self, sql: String) raises -> PgResult:
+        var query = _bytes(sql)
+        query.append(UInt8(0))
+        self._write(UInt8(81), Span[UInt8, _](query))
+        var result = PgResult()
+        var ready = False
+        while not ready:
+            var msg = self._read_message()
+            if msg.tag == UInt8(69):
+                raise Error(_error_text(Span[UInt8, _](msg.body)))
+            if msg.tag == UInt8(84):
+                var count = _be16(Span[UInt8, _](msg.body), 0)
+                var i = 2
+                for _ in range(count):
+                    if i + 20 > len(msg.body):
+                        raise Error("postgres: malformed row description")
+                    var name, next_off = _read_cstring(
+                        Span[UInt8, _](msg.body), i
+                    )
+                    result.fields.append(name)
+                    i = next_off + 18
+            elif msg.tag == UInt8(68):
+                var count = _be16(Span[UInt8, _](msg.body), 0)
+                var i = 2
+                var row = List[PgValue]()
+                for _ in range(count):
+                    var size = _be32_len(Span[UInt8, _](msg.body), i)
+                    i += 4
+                    if size == -1:
+                        row.append(PgValue(is_null=True, text=""))
+                        continue
+                    if size < 0 or i + size > len(msg.body):
+                        raise Error("postgres: malformed data row")
+                    row.append(
+                        PgValue(
+                            is_null=False,
+                            text=_text(Span[UInt8, _](msg.body)[i : i + size]),
+                        )
+                    )
+                    i += size
+                result.rows.append(row^)
+            elif msg.tag == UInt8(90):
+                ready = True
+            elif (
+                msg.tag == UInt8(67)
+                or msg.tag == UInt8(78)
+                or msg.tag == UInt8(83)
+            ):
+                continue
+            else:
+                raise Error("postgres: unexpected message during query")
+        return result^

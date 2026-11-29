@@ -13,11 +13,27 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 
 | # | Question | Where to look | Pass means | If it fails |
 |---|---|---|---|---|
-| N0 | Does the pinned flare fork SHA build and run with Mojo 1.2.0? | `pixi.toml`, `recipe.yaml`; scratch workspace with TCP echo + HTTP hello | both run | patch the fork or move toolchain; `DECISIONS.md` records the policy |
-| N1 | Can Postgres SSLRequest then TLS upgrade work? | `flare/tls/stream.mojo:767` (`connect_over_tcp`) | local STARTTLS echo round trip succeeds | upstream PR, else fork patch |
-| N2 | Do TCP read/write timeouts bound a silent peer? | `flare/tcp/stream.mojo:403`, `:624`, `:634` | 200 ms recv timeout raises/returns within ~250 ms | wrap `Reactor`/poll |
-| N3 | Can SCRAM use SHA-256/PBKDF2? | `flare/crypto`; our `src/scram/` | RFC 7677 vector passes | implement vectors in `mxdb-pg` |
-| N4 | How do network commands reach the mxcore scheduler struct? | `mxcore` boundary, not flare | handler enqueues; mxcore pump drives struct; completion/durable ack works | design a queue/pump boundary; do not use `HandoffQueue` |
-| N5 | Can `HttpClient` be used from a non-scheduler thread with HTTPS, timeout, streaming? | `flare/http/client.mojo` | HTTPS GET, timeout fires, chunked body read incrementally | one client per thread; no shared sockets |
-| N6 | Does `bind_tls` support mTLS and cert reload? | `flare/http/server.mojo`, `flare/tls/acceptor.mojo` | client without cert refused; reload keeps connections | proxy termination only |
-| N7 | Do in-process and two-process tests work? | `flare.testing` | `TestClient[H]` no-socket test; `fork_server` two-process test | local harness fix |
+| N0 | Does the pinned flare fork SHA build and run with Mojo 1.2.0? | `pixi.toml`, `recipe.yaml`; scratches in `spikes/` | **PASS** 2026-11-29: `pixi run n0` ran TCP echo + HTTP hello | patch the fork or move toolchain; `DECISIONS.md` records the policy |
+| N1 | Can Postgres SSLRequest then TLS upgrade work? | `flare/tls/stream.mojo:767` (`connect_over_tcp`) | **PASS** 2026-11-29: SSLRequest `S` reply + TLS `PING`/`PONG` | upstream PR, else fork patch |
+| N2 | Do TCP read/write timeouts bound a silent peer? | `flare/tcp/stream.mojo:403`, `:624`, `:634` | **PASS** 2026-11-29: 200 ms recv timeout raises within bounds | wrap `Reactor`/poll |
+| N3 | Can SCRAM use SHA-256/PBKDF2? | `flare/crypto`; our `src/scram/` | **PASS** 2026-11-29: RFC 7677 vector | implement vectors in `mxdb-pg` |
+| N4 | How do network commands reach the mxcore scheduler struct? | `mxcore` boundary, not flare | **PASS** 2026-11-29: handler enqueues; pump applies; completion acks | design a queue/pump boundary; do not use `HandoffQueue` |
+| N5 | Can `HttpClient` be used from a non-scheduler thread with HTTPS, timeout, streaming? | `flare/http/client.mojo` | **PASS** 2026-11-29: two OS threads, HTTPS chunked reads, read timeout | one client per thread; no shared sockets |
+| N6 | Does `bind_tls` support mTLS and cert reload? | `flare/http/server.mojo`, `flare/tls/acceptor.mojo` | **PASS** 2026-11-29: no-cert refused; live conn survives reload; new conn sees new cert | proxy termination only |
+| N7 | Do in-process and two-process tests work? | `flare.testing` | **PASS** 2026-11-29: `TestClient[H]` + `fork_server` both pass | local harness fix |
+| N8 | Does the pure-Mojo SCRAM module match RFC 7677? | `src/scram.mojo` | **PASS** 2026-11-29: `pixi run n8` matches all vector values | fix SCRAM before wire integration |
+| N9 | Does the first driver slice work end to end? | `src/net_flare.mojo`, `src/pg_wire.mojo` | **PASS** 2026-11-29: SSLRequest → TLS → SCRAM → simple query returns one row | do not proceed to typed mapping |
+
+## Results
+
+- N0 PASS (2026-11-29): `pixi install` built flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` from `https://github.com/ratulb/flare.git` with Mojo `==1.2.0`; `pixi run n0` ran TCP echo + HTTP hello.
+- N1 PASS: `pixi run n1` generated local certs and ran SSLRequest → `S` → `TlsStream.connect_over_tcp` → TLS `PING`/`PONG`.
+- N2 PASS: `pixi run n2` set a 200 ms recv timeout on a silent peer and observed `Timeout: recv` within bounds.
+- N3 PASS: `pixi run n3` implemented PBKDF2-HMAC-SHA256 over `flare.crypto.hmac_sha256` plus OpenSSL `SHA256` and matched RFC 7677 SaltedPassword, StoredKey, ServerKey, ClientProof, and ServerSignature.
+- N4 PASS: `pixi run n4` proved handler → durable outbox → mxcore pump → scheduler apply → completion ack, with no scheduler ownership in the network handler.
+- N5 PASS: `pixi run n5` ran two `spawn_os` clients against an HTTPS chunked server; each used its own `HttpClient`, read incrementally, and hit a 500 ms read timeout.
+- N6 PASS: `pixi run n6` generated one-CA mTLS PKI, refused no-cert clients, kept an established connection alive across `reload_tls()`, served a new cert to fresh handshakes, and still refused no-cert clients afterward.
+- N7 PASS: `pixi run n7` passed both `TestClient[H]` and `fork_server` handler paths.
+- N8 PASS: `pixi run n8` ran `src/scram.mojo` with no flare imports and matched RFC 7677 SaltedPassword, StoredKey, ServerKey, ClientProof, ServerSignature, and server-final verification.
+- N9 PASS: `pixi run n9` ran a local TLS fake Postgres server through `FlareWire` + `PgClient`: SSLRequest `S`, SCRAM-SHA-256, ReadyForQuery, simple query, RowDescription, DataRow, and cleanup.
+- `pixi run n-all` passes end-to-end. No flare fork patch was needed. All direct `import flare` usage is confined to `src/net_flare.mojo` and spikes.

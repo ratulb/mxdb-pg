@@ -13,12 +13,8 @@ from flare.utils import SIGKILL, exit, fork, kill, usleep, waitpid
 
 from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
-from src.typed_table import (
-    OID_INT4,
-    ColumnMeta,
-    TypedValue,
-    decode_typed_rows,
-)
+from src.schema_meta import columns_for_table
+from src.typed_table import OID_INT4, ColumnMeta, query_typed
 
 
 comptime _CRT: String = "spikes/certs/server.crt"
@@ -223,16 +219,13 @@ def main() raises:
                 require_tls=True,
             )
             client.connect(config)
-            var result = client.query_simple("SELECT 42")
-            assert_equal(result.fields[0], "answer")
-            assert_equal(result.oids[0], OID_INT4)
-            assert_equal(result.rows[0][0].text, "42")
-            var metadata = List[ColumnMeta]()
-            metadata.append(
-                ColumnMeta(name="answer", oid=OID_INT4, nullable=False)
+            var columns = List[String]()
+            columns.append("order.answer:integer:notnull")
+            var metadata = columns_for_table(Span[String](columns), "order")
+            assert_equal(metadata[0].oid, OID_INT4)
+            var typed = query_typed(
+                client, "SELECT 42", Span[ColumnMeta](metadata)
             )
-            var typed = List[List[TypedValue]]()
-            decode_typed_rows(result, Span[ColumnMeta](metadata), typed)
             assert_equal(typed[0][0].int_value, 42)
         finally:
             _ = kill(pid, SIGKILL)

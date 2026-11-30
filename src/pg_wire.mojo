@@ -27,11 +27,13 @@ struct PgResult(Movable):
     var fields: List[String]
     var oids: List[Int]
     var rows: List[List[PgValue]]
+    var status: UInt8
 
     def __init__(out self):
         self.fields = List[String]()
         self.oids = List[Int]()
         self.rows = List[List[PgValue]]()
+        self.status = UInt8(73)
 
 
 struct PgMessage(Movable):
@@ -527,6 +529,9 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
                 parse_data_row(Span[UInt8, _](msg.body), row)
                 result.rows.append(row^)
             elif msg.tag == UInt8(90):
+                if len(msg.body) != 1:
+                    raise Error("postgres: malformed ready message")
+                result.status = msg.body[0]
                 ready = True
             elif (
                 msg.tag == UInt8(67)
@@ -564,6 +569,9 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
                 parse_data_row(Span[UInt8, _](msg.body), row)
                 result.rows.append(row^)
             elif msg.tag == UInt8(90):
+                if len(msg.body) != 1:
+                    raise Error("postgres: malformed ready message")
+                result.status = msg.body[0]
                 ready = True
             elif (
                 msg.tag == UInt8(67)

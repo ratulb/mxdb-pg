@@ -39,14 +39,15 @@ Design direction:
 ## Verification state
 
 - `tools/remote_sim.py 300` passes in `mxdb-pg`.
-- N0–N12 PASS (2026-11-30): `pixi run n-all` runs the full dependency/transport/auth/testing/wire/typed-table/schema-metadata/extended-query gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
-- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, simple/extended query pipelines, and RowDescription OIDs behind `Wire`.
+- N0–N13 PASS (2026-11-30): `pixi run n-all` runs the full dependency/transport/auth/testing/wire/typed-table/schema-metadata/extended-query/pooling gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
+- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, simple/extended query pipelines, and RowDescription OIDs behind `Wire`; `src/pool.mojo` owns bounded leases and reset-on-return.
 - Wire-to-String conversions validate UTF-8 and fail closed with sanitized errors.
 - `src/typed_table.mojo` defines the driver-side schema contract consumed from generated metadata: `ColumnMeta{name, oid, nullable}` plus strict OID codecs and typed result rows.
 - `src/schema_meta.mojo` consumes mojobox `Ddl.columns` lines (`table.column:type:notnull|null`) without depending on mojobox; generated `order.answer:integer:notnull` metadata now feeds `query_typed` end to end in N9.
 - Extended queries pipeline `Parse`, `Bind`, `Describe`, and `Execute` with one trailing `Sync`; unnamed statement/portal keep each call independent until statement caching is added.
+- Pooling tracks `ReadyForQuery` status (`I`/`T`/`E`), refuses to reuse failed slots, and issues `ROLLBACK` before returning a slot left in a transaction. Pool access stays behind the command/completion boundary; mxcore scheduler access is still indirect.
 - No flare fork patch was needed.
 
 ## Next step
 
-Proceed to connection/session pooling: session lifecycle, transaction state, reset-on-return, and a bounded pool behind the command/completion boundary. Keep mxcore scheduler access behind that boundary.
+Proceed to prepared-statement lifecycle and caching, then the mxcore command/completion adapter. Keep scheduler access behind that boundary.

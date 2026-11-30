@@ -177,8 +177,8 @@ def hmac_sha256(key: Span[UInt8, _], msg: Span[UInt8, _]) -> List[UInt8]:
     var block = List[UInt8](capacity=64)
     if len(key) > 64:
         var hashed = sha256(key)
-        for i in range(64):
-            block.append(hashed[i])
+        for b in hashed:
+            block.append(b)
     else:
         for b in key:
             block.append(b)

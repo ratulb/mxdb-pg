@@ -1,2 +1,4 @@
 /spikes/certs/
 /spikes/mtls-certs/
+/.mozz_crashes/
+/fuzz/corpus/

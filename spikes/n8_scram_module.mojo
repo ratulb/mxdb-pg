@@ -1,6 +1,8 @@
 from std.testing import assert_equal
 
 from src.scram import (
+    base64_encode,
+    hmac_sha256,
     scram_client_first,
     scram_client_final,
     scram_verify_server_final,
@@ -26,3 +28,16 @@ def main() raises:
     )
     assert_equal(signature, "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
     scram_verify_server_final(String("v=") + signature, signature)
+
+    var long_key = String("")
+    for _ in range(80):
+        long_key += "a"
+    var message = String("test")
+    var digest = hmac_sha256(
+        Span[UInt8, _](long_key.as_bytes()),
+        Span[UInt8, _](message.as_bytes()),
+    )
+    assert_equal(
+        base64_encode(Span[UInt8, _](digest)),
+        "p+sWHgvY/cG5eHo33FHxb4IecULcTYZTWLouo504/Aw=",
+    )

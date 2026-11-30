@@ -129,7 +129,7 @@ def _sanitize(s: String) -> String:
     return String(unsafe_from_utf8=Span[UInt8, _](out))
 
 
-def _error_text(body: Span[UInt8, _]) raises -> String:
+def pg_error_text(body: Span[UInt8, _]) raises -> String:
     var i = 0
     var message = String("postgres: server error")
     while i < len(body):
@@ -140,6 +140,52 @@ def _error_text(body: Span[UInt8, _]) raises -> String:
         if code == UInt8(77):
             message = String("postgres: ") + _sanitize(value)
     return message^
+
+
+def parse_sasl_mechanisms(body: Span[UInt8, _]) raises -> Bool:
+    if len(body) < 4:
+        raise Error("postgres: malformed SASL response")
+    var i = 4
+    var found = False
+    while i < len(body):
+        var mechanism, next_off = _read_cstring(body, i)
+        i = next_off
+        if mechanism == "SCRAM-SHA-256":
+            found = True
+    return found
+
+
+def parse_row_description(
+    body: Span[UInt8, _], mut fields: List[String]
+) raises:
+    var count = _be16(body, 0)
+    var i = 2
+    for _ in range(count):
+        var name, after_name = _read_cstring(body, i)
+        if after_name + 18 > len(body):
+            raise Error("postgres: malformed row description")
+        fields.append(name)
+        i = after_name + 18
+
+
+def parse_data_row(body: Span[UInt8, _], mut row: List[PgValue]) raises:
+    var count = _be16(body, 0)
+    var i = 2
+    for _ in range(count):
+        var size = _be32_len(body, i)
+        i += 4
+        if size == -1:
+            row.append(PgValue(is_null=True, text=""))
+            continue
+        if size < 0 or i + size > len(body):
+            raise Error("postgres: malformed data row")
+        row.append(
+            PgValue(
+                is_null=False,
+                text=_text(body[i : i + size]),
+            )
+        )
+        i += size
 
 
 def _framed(body: Span[UInt8, _]) -> List[UInt8]:
@@ -240,7 +286,7 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
         while True:
             var msg = self._read_message()
             if msg.tag == UInt8(69):
-                raise Error(_error_text(Span[UInt8, _](msg.body)))
+                raise Error(pg_error_text(Span[UInt8, _](msg.body)))
             if (
                 msg.tag == UInt8(83)
                 or msg.tag == UInt8(75)
@@ -259,16 +305,7 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
             if code == 0:
                 auth_ok = True
             elif code == 10:
-                var i = 4
-                var found = False
-                while i < len(msg.body):
-                    var mechanism, next_off = _read_cstring(
-                        Span[UInt8, _](msg.body), i
-                    )
-                    i = next_off
-                    if mechanism == "SCRAM-SHA-256":
-                        found = True
-                if not found:
+                if not parse_sasl_mechanisms(Span[UInt8, _](msg.body)):
                     raise Error("postgres: SCRAM-SHA-256 not offered")
                 var first, client_state = scram_client_first(
                     config.user, config.nonce
@@ -306,37 +343,12 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
         while not ready:
             var msg = self._read_message()
             if msg.tag == UInt8(69):
-                raise Error(_error_text(Span[UInt8, _](msg.body)))
+                raise Error(pg_error_text(Span[UInt8, _](msg.body)))
             if msg.tag == UInt8(84):
-                var count = _be16(Span[UInt8, _](msg.body), 0)
-                var i = 2
-                for _ in range(count):
-                    if i + 20 > len(msg.body):
-                        raise Error("postgres: malformed row description")
-                    var name, next_off = _read_cstring(
-                        Span[UInt8, _](msg.body), i
-                    )
-                    result.fields.append(name)
-                    i = next_off + 18
+                parse_row_description(Span[UInt8, _](msg.body), result.fields)
             elif msg.tag == UInt8(68):
-                var count = _be16(Span[UInt8, _](msg.body), 0)
-                var i = 2
                 var row = List[PgValue]()
-                for _ in range(count):
-                    var size = _be32_len(Span[UInt8, _](msg.body), i)
-                    i += 4
-                    if size == -1:
-                        row.append(PgValue(is_null=True, text=""))
-                        continue
-                    if size < 0 or i + size > len(msg.body):
-                        raise Error("postgres: malformed data row")
-                    row.append(
-                        PgValue(
-                            is_null=False,
-                            text=_text(Span[UInt8, _](msg.body)[i : i + size]),
-                        )
-                    )
-                    i += size
+                parse_data_row(Span[UInt8, _](msg.body), row)
                 result.rows.append(row^)
             elif msg.tag == UInt8(90):
                 ready = True

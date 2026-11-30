@@ -9,6 +9,9 @@ preview = ["pixi-build"]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
 
+[feature.fuzz.dependencies]
+mozz = { git = "https://github.com/ehsanmok/mozz.git", tag = "v0.2.2" }
+
 [tasks]
 n0-tcp = "mojo -I . spikes/n0_tcp_echo.mojo"
 n0-http = "mojo -I . spikes/n0_http_hello.mojo"
@@ -30,3 +33,12 @@ n9-spike = "mojo -I . spikes/n9_pg_wire_auth.mojo"
 n9 = { depends-on = ["n1-certs", "n9-spike"] }
 n123 = { depends-on = ["n1", "n2", "n3"] }
 n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"] }
+
+[feature.fuzz.tasks]
+fuzz-scram = "mojo -I . fuzz/fuzz_scram.mojo"
+fuzz-pg-wire = "mojo -I . fuzz/fuzz_pg_wire.mojo"
+fuzz-all = { depends-on = ["fuzz-scram", "fuzz-pg-wire"] }
+
+[environments]
+default = { solve-group = "default" }
+fuzz = { features = ["fuzz"], solve-group = "default" }

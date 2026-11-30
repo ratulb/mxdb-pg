@@ -1,6 +1,12 @@
 from mozz import fuzz, FuzzConfig
 
-from src.pg_wire import PgValue, encode_extended_query, extended_tags
+from src.pg_wire import (
+    PgValue,
+    encode_cached_execute,
+    encode_cached_query,
+    encode_extended_query,
+    extended_tags,
+)
 
 
 def _assert(ok: Bool, message: String) raises:
@@ -44,6 +50,34 @@ def target(data: List[UInt8]) raises:
     try:
         var raw_tags = extended_tags(Span[UInt8, _](data))
         _assert(len(raw_tags) >= 0, "assertion failed: raw tag count")
+        var name = String("pg_stmt_1")
+        var cached = encode_cached_execute(name, Span[PgValue](params))
+        var cached_tags = extended_tags(Span[UInt8, _](cached))
+        _assert(len(cached_tags) == 4, "assertion failed: cached tag count")
+        _assert(
+            cached_tags[0] == UInt8(66), "assertion failed: cached bind tag"
+        )
+        var parsed = encode_cached_query(
+            String("SELECT ") + text,
+            Span[PgValue](params),
+            name,
+            Optional[String](),
+        )
+        var parsed_tags = extended_tags(Span[UInt8, _](parsed))
+        _assert(len(parsed_tags) == 5, "assertion failed: prepared tag count")
+        _assert(
+            parsed_tags[0] == UInt8(80), "assertion failed: prepared parse tag"
+        )
+        var close = Optional[String](String("pg_stmt_0"))
+        var evicting = encode_cached_query(
+            String("SELECT ") + text,
+            Span[PgValue](params),
+            name,
+            close,
+        )
+        var evicting_tags = extended_tags(Span[UInt8, _](evicting))
+        _assert(len(evicting_tags) == 6, "assertion failed: eviction tag count")
+        _assert(evicting_tags[0] == UInt8(67), "assertion failed: close tag")
     except e:
         _assert(
             String(e).startswith("postgres:"),

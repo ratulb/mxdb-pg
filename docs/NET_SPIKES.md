@@ -27,6 +27,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 | N11 | Does mojobox `Ddl.columns` metadata map to typed table metadata? | `src/schema_meta.mojo` | **PASS** 2026-11-30: real shop schema output maps text/bigint/integer and notnull/null; malformed lines fail closed | verify catalog against RowDescription before queries |
 | N12 | Can Parse/Bind/Describe/Execute be pipelined with one Sync? | `src/pg_wire.mojo`, `spikes/n12_extended_query.mojo` | **PASS** 2026-11-30: TLS fake server sees `P`,`B`,`D`,`E`,`S` before responding; typed row returns | add statement caching and pooling |
 | N13 | Can a bounded pool lease, reuse, reset, and retire sessions? | `src/pool.mojo`, `src/session_state.mojo`, `spikes/n13_pool.mojo` | **PASS** 2026-11-30: scripted-wire slots reuse by state, `ROLLBACK` on return from `T`, exhaustion fails, failed slot is skipped | add prepared-statement caching |
+| N14 | Are named statements parsed once, reused, closed on eviction, and re-parsed after error? | `src/statement_cache.mojo`, `src/pg_wire.mojo`, `spikes/n14_statement_cache.mojo` | **PASS** 2026-11-30: scripted wire sees `PBDES`, `BDES`, `CPBDES`, and re-parse after `ErrorResponse` | mxcore command/completion adapter |
 
 ## Results
 
@@ -44,4 +45,5 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 - N11 PASS: `pixi run n11` parsed real mojobox `Ddl.columns` output, mapped table-qualified lines to `ColumnMeta`, checked text/bigint/integer OIDs and nullability, and rejected malformed lines with sanitized errors.
 - N12 PASS: `pixi run n12` sent one extended-query pipeline with a text parameter, confirmed the fake server read Parse/Bind/Describe/Execute/Sync before any response, and decoded the returned int4 DataRow into a typed value.
 - N13 PASS: `pixi run n13` leased and reused scripted-wire slots, tracked `I`/`T` ReadyForQuery status, issued `ROLLBACK` before returning a transaction-open slot, failed closed when capacity was exhausted, and skipped a slot after a failed query.
+- N14 PASS: `pixi run n14` parsed a named statement on first use, skipped `Parse` on reuse, sent `Close` plus `Parse` on eviction, drained and invalidated after `ErrorResponse`, and re-parsed on retry.
 - `pixi run n-all` passes end-to-end. No flare fork patch was needed. All direct `import flare` usage is confined to `src/net_flare.mojo` and spikes.

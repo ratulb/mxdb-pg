@@ -81,6 +81,22 @@ struct ConnectionPool[W: Wire & Deinitable & Movable](Movable):
         observe_status(self.slots[index].state, result.status)
         return result^
 
+    def query_cached(
+        mut self, index: Int, sql: String, params: Span[PgValue, _]
+    ) raises -> PgResult:
+        if index < 0 or index >= len(self.slots):
+            raise Error("pool: invalid slot")
+        if self.slots[index].state.session != SESSION_IN_USE:
+            raise Error("pool: slot not leased")
+        var result: PgResult
+        try:
+            result = self.slots[index].client.query_cached(sql, params)
+        except e:
+            fail_slot(self.slots[index].state)
+            raise e
+        observe_status(self.slots[index].state, result.status)
+        return result^
+
     def release(mut self, index: Int) raises:
         if index < 0 or index >= len(self.slots):
             raise Error("pool: invalid slot")

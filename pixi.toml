@@ -36,8 +36,9 @@ n11 = "mojo -I . spikes/n11_schema_meta.mojo"
 n12-spike = "mojo -I . spikes/n12_extended_query.mojo"
 n12 = { depends-on = ["n1-certs", "n12-spike"] }
 n13 = "mojo -I . spikes/n13_pool.mojo"
+n14 = "mojo -I . spikes/n14_statement_cache.mojo"
 n123 = { depends-on = ["n1", "n2", "n3"] }
-n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13"] }
+n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14"] }
 
 [feature.fuzz.tasks]
 fuzz-scram = "mojo -I . fuzz/fuzz_scram.mojo"
@@ -46,7 +47,8 @@ fuzz-typed-table = "mojo -I . fuzz/fuzz_typed_table.mojo"
 fuzz-schema-meta = "mojo -I . fuzz/fuzz_schema_meta.mojo"
 fuzz-extended-query = "mojo -I . fuzz/fuzz_extended_query.mojo"
 fuzz-session-state = "mojo -I . fuzz/fuzz_session_state.mojo"
-fuzz-all = { depends-on = ["fuzz-scram", "fuzz-pg-wire", "fuzz-typed-table", "fuzz-schema-meta", "fuzz-extended-query", "fuzz-session-state"] }
+fuzz-statement-cache = "mojo -I . fuzz/fuzz_statement_cache.mojo"
+fuzz-all = { depends-on = ["fuzz-scram", "fuzz-pg-wire", "fuzz-typed-table", "fuzz-schema-meta", "fuzz-extended-query", "fuzz-session-state", "fuzz-statement-cache"] }
 
 [environments]
 default = { solve-group = "default" }

@@ -1,4 +1,5 @@
 from src.ports import Wire
+from src.statement_cache import MAX_STATEMENTS, StatementCache
 from src.scram import (
     ScramState,
     scram_client_first,
@@ -380,17 +381,108 @@ def extended_tags(data: Span[UInt8, _]) raises -> List[UInt8]:
     return out^
 
 
+def _parse_named_body(name: String, sql: String) raises -> List[UInt8]:
+    var body = List[UInt8]()
+    for b in _cstring(name):
+        body.append(b)
+    for b in _cstring(sql):
+        body.append(b)
+    _put_i16(body, 0)
+    return body^
+
+
+def _bind_named_body(
+    name: String, params: Span[PgValue, _]
+) raises -> List[UInt8]:
+    var body = _cstring("")
+    for b in _cstring(name):
+        body.append(b)
+    _put_i16(body, 0)
+    _put_i16(body, len(params))
+    for param in params:
+        if param.is_null:
+            _put_i32(body, -1)
+            continue
+        var value = _bytes(param.text)
+        _put_i32(body, len(value))
+        for b in value:
+            body.append(b)
+    _put_i16(body, 0)
+    return body^
+
+
+def _close_statement_body(name: String) raises -> List[UInt8]:
+    var body = List[UInt8]()
+    body.append(UInt8(83))
+    for b in _cstring(name):
+        body.append(b)
+    return body^
+
+
+def encode_cached_query(
+    sql: String,
+    params: Span[PgValue, _],
+    name: String,
+    close: Optional[String],
+) raises -> List[UInt8]:
+    var out = List[UInt8]()
+    if close:
+        _append_message(
+            out,
+            UInt8(67),
+            Span[UInt8, _](_close_statement_body(close.value())),
+        )
+    _append_message(
+        out,
+        UInt8(80),
+        Span[UInt8, _](_parse_named_body(name, sql)),
+    )
+    _append_message(
+        out,
+        UInt8(66),
+        Span[UInt8, _](_bind_named_body(name, params)),
+    )
+    _append_message(out, UInt8(68), Span[UInt8, _](_describe_body()))
+    _append_message(out, UInt8(69), Span[UInt8, _](_execute_body()))
+    var sync = List[UInt8]()
+    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    return out^
+
+
+def encode_cached_execute(
+    name: String, params: Span[PgValue, _]
+) raises -> List[UInt8]:
+    var out = List[UInt8]()
+    _append_message(
+        out,
+        UInt8(66),
+        Span[UInt8, _](_bind_named_body(name, params)),
+    )
+    _append_message(out, UInt8(68), Span[UInt8, _](_describe_body()))
+    _append_message(out, UInt8(69), Span[UInt8, _](_execute_body()))
+    var sync = List[UInt8]()
+    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    return out^
+
+
 struct PgClient[W: Wire & Deinitable & Movable](Movable):
     var wire: Self.W
     var pending: List[UInt8]
     var offset: Int
     var timeout_ms: Int
+    var statements: StatementCache
 
-    def __init__(out self, var wire: Self.W, timeout_ms: Int = 5000):
+    def __init__(
+        out self,
+        var wire: Self.W,
+        timeout_ms: Int = 5000,
+        statement_capacity: Int = MAX_STATEMENTS,
+    ) raises:
         self.wire = wire^
         self.pending = List[UInt8]()
         self.offset = 0
         self.timeout_ms = timeout_ms
+        self.statements = StatementCache(statement_capacity)
 
     def _read_exact(mut self, n: Int) raises -> List[UInt8]:
         var out = List[UInt8](capacity=n)
@@ -586,4 +678,86 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
                 )
         if not parsed or not bound:
             raise Error("postgres: incomplete extended query")
+        return result^
+
+    def _recover_ready(mut self) raises:
+        while True:
+            var msg = self._read_message()
+            if msg.tag == UInt8(90):
+                if len(msg.body) != 1:
+                    raise Error("postgres: malformed ready message")
+                return
+            if (
+                msg.tag == UInt8(67)
+                or msg.tag == UInt8(78)
+                or msg.tag == UInt8(83)
+                or msg.tag == UInt8(110)
+            ):
+                continue
+            raise Error("postgres: unexpected message during error recovery")
+
+    def query_cached(
+        mut self, sql: String, params: Span[PgValue, _]
+    ) raises -> PgResult:
+        var cached = self.statements.lookup(sql)
+        var cached_path = False
+        var name: String
+        var request: List[UInt8]
+        var expect_close = False
+        if cached:
+            cached_path = True
+            name = cached.value()
+            request = encode_cached_execute(name, params)
+        else:
+            var plan = self.statements.prepare(sql)
+            name = plan.name
+            if plan.close:
+                expect_close = True
+            request = encode_cached_query(sql, params, name, plan.close)
+        self.wire.write_all(Span[UInt8, _](request), self.timeout_ms)
+
+        var result = PgResult()
+        var parsed = cached_path
+        var bound = False
+        var closed = False
+        var ready = False
+        while not ready:
+            var msg = self._read_message()
+            if msg.tag == UInt8(69):
+                var text = pg_error_text(Span[UInt8, _](msg.body))
+                self.statements.invalidate(sql)
+                self._recover_ready()
+                raise Error(text)
+            if msg.tag == UInt8(51):
+                closed = True
+            elif msg.tag == UInt8(49):
+                parsed = True
+            elif msg.tag == UInt8(50):
+                bound = True
+            elif msg.tag == UInt8(84):
+                parse_row_description(
+                    Span[UInt8, _](msg.body), result.fields, result.oids
+                )
+            elif msg.tag == UInt8(68):
+                var row = List[PgValue]()
+                parse_data_row(Span[UInt8, _](msg.body), row)
+                result.rows.append(row^)
+            elif msg.tag == UInt8(90):
+                if len(msg.body) != 1:
+                    raise Error("postgres: malformed ready message")
+                result.status = msg.body[0]
+                ready = True
+            elif (
+                msg.tag == UInt8(67)
+                or msg.tag == UInt8(78)
+                or msg.tag == UInt8(83)
+                or msg.tag == UInt8(110)
+            ):
+                continue
+            else:
+                raise Error("postgres: unexpected message during cached query")
+        if not parsed or not bound:
+            raise Error("postgres: incomplete cached query")
+        if expect_close and not closed:
+            raise Error("postgres: incomplete statement close")
         return result^

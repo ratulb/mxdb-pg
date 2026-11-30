@@ -296,6 +296,88 @@ def _message(tag: UInt8, body: Span[UInt8, _]) -> List[UInt8]:
     return out^
 
 
+def _put_i16(mut buf: List[UInt8], value: Int):
+    var v = UInt16(value)
+    buf.append(UInt8(Int(v >> UInt16(8)) & 0xFF))
+    buf.append(UInt8(Int(v) & 0xFF))
+
+
+def _append_message(mut out: List[UInt8], tag: UInt8, body: Span[UInt8, _]):
+    for b in _message(tag, body):
+        out.append(b)
+
+
+def _parse_body(sql: String) raises -> List[UInt8]:
+    var body = _cstring("")
+    for b in _cstring(sql):
+        body.append(b)
+    _put_i16(body, 0)
+    return body^
+
+
+def _bind_body(params: Span[PgValue, _]) raises -> List[UInt8]:
+    var body = _cstring("")
+    for b in _cstring(""):
+        body.append(b)
+    _put_i16(body, 0)
+    _put_i16(body, len(params))
+    for param in params:
+        if param.is_null:
+            _put_i32(body, -1)
+            continue
+        var value = _bytes(param.text)
+        _put_i32(body, len(value))
+        for b in value:
+            body.append(b)
+    _put_i16(body, 0)
+    return body^
+
+
+def _describe_body() -> List[UInt8]:
+    var body = List[UInt8]()
+    body.append(UInt8(80))
+    for b in _cstring(""):
+        body.append(b)
+    return body^
+
+
+def _execute_body() -> List[UInt8]:
+    var body = _cstring("")
+    _put_i32(body, 0)
+    return body^
+
+
+def encode_extended_query(
+    sql: String, params: Span[PgValue, _]
+) raises -> List[UInt8]:
+    var out = List[UInt8]()
+    var parse = _parse_body(sql)
+    _append_message(out, UInt8(80), Span[UInt8, _](parse))
+    var bind = _bind_body(params)
+    _append_message(out, UInt8(66), Span[UInt8, _](bind))
+    var describe = _describe_body()
+    _append_message(out, UInt8(68), Span[UInt8, _](describe))
+    var execute = _execute_body()
+    _append_message(out, UInt8(69), Span[UInt8, _](execute))
+    var sync = List[UInt8]()
+    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    return out^
+
+
+def extended_tags(data: Span[UInt8, _]) raises -> List[UInt8]:
+    var out = List[UInt8]()
+    var i = 0
+    while i < len(data):
+        if i + 5 > len(data):
+            raise Error("postgres: truncated message header")
+        var size = _be32(data, i + 1)
+        if size < 4 or i + 1 + size > len(data):
+            raise Error("postgres: invalid message length")
+        out.append(data[i])
+        i += 1 + size
+    return out^
+
+
 struct PgClient[W: Wire & Deinitable & Movable](Movable):
     var wire: Self.W
     var pending: List[UInt8]
@@ -454,4 +536,46 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
                 continue
             else:
                 raise Error("postgres: unexpected message during query")
+        return result^
+
+    def query_extended(
+        mut self, sql: String, params: Span[PgValue, _]
+    ) raises -> PgResult:
+        var request = encode_extended_query(sql, params)
+        self.wire.write_all(Span[UInt8, _](request), self.timeout_ms)
+        var result = PgResult()
+        var parsed = False
+        var bound = False
+        var ready = False
+        while not ready:
+            var msg = self._read_message()
+            if msg.tag == UInt8(69):
+                raise Error(pg_error_text(Span[UInt8, _](msg.body)))
+            if msg.tag == UInt8(49):
+                parsed = True
+            elif msg.tag == UInt8(50):
+                bound = True
+            elif msg.tag == UInt8(84):
+                parse_row_description(
+                    Span[UInt8, _](msg.body), result.fields, result.oids
+                )
+            elif msg.tag == UInt8(68):
+                var row = List[PgValue]()
+                parse_data_row(Span[UInt8, _](msg.body), row)
+                result.rows.append(row^)
+            elif msg.tag == UInt8(90):
+                ready = True
+            elif (
+                msg.tag == UInt8(67)
+                or msg.tag == UInt8(78)
+                or msg.tag == UInt8(83)
+                or msg.tag == UInt8(110)
+            ):
+                continue
+            else:
+                raise Error(
+                    "postgres: unexpected message during extended query"
+                )
+        if not parsed or not bound:
+            raise Error("postgres: incomplete extended query")
         return result^

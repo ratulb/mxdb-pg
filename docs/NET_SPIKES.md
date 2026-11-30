@@ -25,6 +25,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 | N9 | Does the first driver slice work end to end? | `src/net_flare.mojo`, `src/pg_wire.mojo`, `src/schema_meta.mojo` | **PASS** 2026-11-29: SSLRequest → TLS → SCRAM → generated metadata feeds `query_typed` | do not proceed to typed mapping |
 | N10 | Does generated-style metadata decode DataRow text into typed columns? | `src/typed_table.mojo` | **PASS** 2026-11-30: RowDescription OIDs validated; bool/int/float/text/bytea/uuid/null decode; malformed inputs fail closed | fix codecs before schema-gen reconciliation |
 | N11 | Does mojobox `Ddl.columns` metadata map to typed table metadata? | `src/schema_meta.mojo` | **PASS** 2026-11-30: real shop schema output maps text/bigint/integer and notnull/null; malformed lines fail closed | verify catalog against RowDescription before queries |
+| N12 | Can Parse/Bind/Describe/Execute be pipelined with one Sync? | `src/pg_wire.mojo`, `spikes/n12_extended_query.mojo` | **PASS** 2026-11-30: TLS fake server sees `P`,`B`,`D`,`E`,`S` before responding; typed row returns | add statement caching and pooling |
 
 ## Results
 
@@ -40,4 +41,5 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 - N9 PASS: `pixi run n9` ran a local TLS fake Postgres server through `FlareWire` + `PgClient`: SSLRequest `S`, SCRAM-SHA-256, ReadyForQuery, RowDescription with int4 OID, DataRow, `query_typed` driven by generated schema metadata, and cleanup.
 - N10 PASS: `pixi run n10` validated metadata shape/name/OID/arity, decoded bool/int2/int4/int8/float4/float8/text/bytea/uuid/null, and rejected malformed values with sanitized errors.
 - N11 PASS: `pixi run n11` parsed real mojobox `Ddl.columns` output, mapped table-qualified lines to `ColumnMeta`, checked text/bigint/integer OIDs and nullability, and rejected malformed lines with sanitized errors.
+- N12 PASS: `pixi run n12` sent one extended-query pipeline with a text parameter, confirmed the fake server read Parse/Bind/Describe/Execute/Sync before any response, and decoded the returned int4 DataRow into a typed value.
 - `pixi run n-all` passes end-to-end. No flare fork patch was needed. All direct `import flare` usage is confined to `src/net_flare.mojo` and spikes.

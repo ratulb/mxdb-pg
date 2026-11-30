@@ -322,23 +322,25 @@ def dead_letter_outbox[D: DBStore & Movable & Deinitable](
     )
 
 
-def record_inbox[D: DBStore & Movable & Deinitable](
+def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     mut store: D, msg_id: String, peer_node: String, body: String, now_ms: Int
-) raises:
+) raises -> Bool:
     var params = List[DbValue]()
     params.append(_txt(msg_id))
     params.append(_txt(peer_node))
     params.append(_txt(body))
     params.append(_txt(String("new")))
     params.append(_num(now_ms))
-    _ = store.query(
+    var result = store.query(
         String(
             "INSERT INTO mx_inbox(msg_id, peer_node, body, status, received_ms) "
-            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT(msg_id) DO NOTHING"
+            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT(msg_id) DO NOTHING "
+            "RETURNING msg_id"
         ),
         params,
         MX_DB_TIMEOUT_MS,
     )
+    return len(result.rows) > 0
 
 
 def record_effect[

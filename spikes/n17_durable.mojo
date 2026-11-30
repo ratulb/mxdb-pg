@@ -6,6 +6,7 @@ from mojobox.db_store import DBStore, DbResult, DbValue
 from src.durable import (
     check_durable_schema,
     claim_outbox,
+    durable_ddl,
     enqueue_outbox,
     init_durable_schema,
     load_instance,
@@ -117,6 +118,14 @@ def test_init_and_schema() raises:
     assert_true(_has_sql(store, String("SET synchronous_commit = on")))
     assert_true(_has_sql(store, String("CREATE TABLE IF NOT EXISTS mx_outbox")))
     assert_true(_has_sql(store, String("CREATE TABLE IF NOT EXISTS mx_replies")))
+    assert_true(
+        _has_sql(
+            store,
+            String("INSERT INTO mx_meta(key, value) VALUES ('schema_version', '1')"),
+        )
+    )
+    for sql in durable_ddl():
+        assert_true(not ("$" in sql))
 
 
 def test_schema_fails_closed() raises:

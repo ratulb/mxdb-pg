@@ -58,11 +58,6 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
-            "INSERT INTO mx_meta(key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING"
-        )
-    )
-    out.append(
-        String(
             "CREATE TABLE IF NOT EXISTS mx_node_ids (node TEXT PRIMARY KEY, next_id BIGINT NOT NULL)"
         )
     )
@@ -135,8 +130,12 @@ def init_durable_schema[D: DBStore & Movable & Deinitable](mut store: D) raises:
         for i in range(len(ddl)):
             _ = store.query(ddl[i], List[DbValue](), MX_DB_TIMEOUT_MS)
         _ = store.query(
-            String("INSERT INTO mx_meta(key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING"),
-            _params2(String("schema_version"), String(MX_DURABLE_SCHEMA_VERSION)),
+            String(
+                "INSERT INTO mx_meta(key, value) VALUES ('schema_version', '"
+                + String(MX_DURABLE_SCHEMA_VERSION)
+                + "') ON CONFLICT(key) DO NOTHING"
+            ),
+            List[DbValue](),
             MX_DB_TIMEOUT_MS,
         )
         _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)

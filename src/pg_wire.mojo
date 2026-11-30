@@ -229,6 +229,8 @@ def pg_error_text(body: Span[UInt8, _]) raises -> String:
     while i < len(body):
         var code = body[i]
         i += 1
+        if code == UInt8(0):
+            break
         var value, next_off = _read_cstring(body, i)
         i = next_off
         if code == UInt8(77):

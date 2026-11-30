@@ -26,6 +26,16 @@ def _postgres_error(e: Error) raises:
     )
 
 
+def test_error_terminator() raises:
+    var bytes = List[UInt8]()
+    for b in String("SERROR\x00C1234\x00Mbad thing\x00\x00").as_bytes():
+        bytes.append(b)
+    _assert(
+        pg_error_text(Span[UInt8](bytes)) == String("postgres: bad thing"),
+        "assertion failed: error response terminator",
+    )
+
+
 def _seed(mode: Int, body: String) -> List[UInt8]:
     var out = List[UInt8]()
     out.append(UInt8(mode))
@@ -119,6 +129,7 @@ def target(data: List[UInt8]) raises:
 
 
 def main() raises:
+    test_error_terminator()
     var seeds = List[List[UInt8]]()
     seeds.append(List[UInt8]())
     seeds.append(_seed(0, String("abc\x00tail")))

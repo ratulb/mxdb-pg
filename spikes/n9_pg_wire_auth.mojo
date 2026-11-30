@@ -13,6 +13,12 @@ from flare.utils import SIGKILL, exit, fork, kill, usleep, waitpid
 
 from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
+from src.typed_table import (
+    OID_INT4,
+    ColumnMeta,
+    TypedValue,
+    decode_typed_rows,
+)
 
 
 comptime _CRT: String = "spikes/certs/server.crt"
@@ -168,6 +174,7 @@ def _serve(var lis: TcpListener):
         for b in _cstring("answer"):
             description.append(b)
         description.resize(len(description) + 18, UInt8(0))
+        description[len(description) - 9] = UInt8(OID_INT4)
         _ssl_send(acceptor._ctx, ssl, UInt8(84), Span[UInt8, _](description))
 
         var row = List[UInt8]()
@@ -218,7 +225,15 @@ def main() raises:
             client.connect(config)
             var result = client.query_simple("SELECT 42")
             assert_equal(result.fields[0], "answer")
+            assert_equal(result.oids[0], OID_INT4)
             assert_equal(result.rows[0][0].text, "42")
+            var metadata = List[ColumnMeta]()
+            metadata.append(
+                ColumnMeta(name="answer", oid=OID_INT4, nullable=False)
+            )
+            var typed = List[List[TypedValue]]()
+            decode_typed_rows(result, Span[ColumnMeta](metadata), typed)
+            assert_equal(typed[0][0].int_value, 42)
         finally:
             _ = kill(pid, SIGKILL)
             waitpid(pid)

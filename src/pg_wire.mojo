@@ -25,10 +25,12 @@ struct PgValue(Copyable, ImplicitlyCopyable, Movable):
 
 struct PgResult(Movable):
     var fields: List[String]
+    var oids: List[Int]
     var rows: List[List[PgValue]]
 
     def __init__(out self):
         self.fields = List[String]()
+        self.oids = List[Int]()
         self.rows = List[List[PgValue]]()
 
 
@@ -86,7 +88,99 @@ def _bytes(s: String) -> List[UInt8]:
     return out^
 
 
-def _text(data: Span[UInt8, _]) -> String:
+def _utf8_continuation(b: UInt8) -> Bool:
+    return b >= UInt8(128) and b <= UInt8(191)
+
+
+def _utf8_valid(data: Span[UInt8, _]) -> Bool:
+    var i = 0
+    while i < len(data):
+        var b = data[i]
+        if b <= UInt8(127):
+            i += 1
+            continue
+        if b >= UInt8(194) and b <= UInt8(223):
+            if i + 1 >= len(data) or not _utf8_continuation(data[i + 1]):
+                return False
+            i += 2
+            continue
+        if b == UInt8(224):
+            if (
+                i + 2 >= len(data)
+                or data[i + 1] < UInt8(160)
+                or data[i + 1] > UInt8(191)
+                or not _utf8_continuation(data[i + 2])
+            ):
+                return False
+            i += 3
+            continue
+        if b >= UInt8(225) and b <= UInt8(236):
+            if (
+                i + 2 >= len(data)
+                or not _utf8_continuation(data[i + 1])
+                or not _utf8_continuation(data[i + 2])
+            ):
+                return False
+            i += 3
+            continue
+        if b == UInt8(237):
+            if (
+                i + 2 >= len(data)
+                or data[i + 1] < UInt8(128)
+                or data[i + 1] > UInt8(159)
+                or not _utf8_continuation(data[i + 2])
+            ):
+                return False
+            i += 3
+            continue
+        if b >= UInt8(238) and b <= UInt8(239):
+            if (
+                i + 2 >= len(data)
+                or not _utf8_continuation(data[i + 1])
+                or not _utf8_continuation(data[i + 2])
+            ):
+                return False
+            i += 3
+            continue
+        if b == UInt8(240):
+            if (
+                i + 3 >= len(data)
+                or data[i + 1] < UInt8(144)
+                or data[i + 1] > UInt8(191)
+                or not _utf8_continuation(data[i + 2])
+                or not _utf8_continuation(data[i + 3])
+            ):
+                return False
+            i += 4
+            continue
+        if b >= UInt8(241) and b <= UInt8(243):
+            if (
+                i + 3 >= len(data)
+                or not _utf8_continuation(data[i + 1])
+                or not _utf8_continuation(data[i + 2])
+                or not _utf8_continuation(data[i + 3])
+            ):
+                return False
+            i += 4
+            continue
+        if b == UInt8(244):
+            if (
+                i + 3 >= len(data)
+                or data[i + 1] < UInt8(128)
+                or data[i + 1] > UInt8(143)
+                or not _utf8_continuation(data[i + 2])
+                or not _utf8_continuation(data[i + 3])
+            ):
+                return False
+            i += 4
+            continue
+        return False
+    return True
+
+
+def _text(data: Span[UInt8, _]) raises -> String:
+    if not _utf8_valid(data):
+        raise Error("postgres: invalid utf8")
     var out = List[UInt8](capacity=len(data))
     for b in data:
         out.append(b)
@@ -96,10 +190,7 @@ def _text(data: Span[UInt8, _]) -> String:
 def _text_from(data: Span[UInt8, _], off: Int) raises -> String:
     if off < 0 or off > len(data):
         raise Error("postgres: invalid string offset")
-    var out = List[UInt8](capacity=len(data) - off)
-    for i in range(off, len(data)):
-        out.append(data[i])
-    return String(unsafe_from_utf8=Span[UInt8, _](out))
+    return _text(data[off:])
 
 
 def _cstring(s: String) -> List[UInt8]:
@@ -156,7 +247,7 @@ def parse_sasl_mechanisms(body: Span[UInt8, _]) raises -> Bool:
 
 
 def parse_row_description(
-    body: Span[UInt8, _], mut fields: List[String]
+    body: Span[UInt8, _], mut fields: List[String], mut oids: List[Int]
 ) raises:
     var count = _be16(body, 0)
     var i = 2
@@ -165,6 +256,7 @@ def parse_row_description(
         if after_name + 18 > len(body):
             raise Error("postgres: malformed row description")
         fields.append(name)
+        oids.append(_be32(body, after_name + 6))
         i = after_name + 18
 
 
@@ -345,7 +437,9 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
             if msg.tag == UInt8(69):
                 raise Error(pg_error_text(Span[UInt8, _](msg.body)))
             if msg.tag == UInt8(84):
-                parse_row_description(Span[UInt8, _](msg.body), result.fields)
+                parse_row_description(
+                    Span[UInt8, _](msg.body), result.fields, result.oids
+                )
             elif msg.tag == UInt8(68):
                 var row = List[PgValue]()
                 parse_data_row(Span[UInt8, _](msg.body), row)

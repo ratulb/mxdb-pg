@@ -39,10 +39,12 @@ Design direction:
 ## Verification state
 
 - `tools/remote_sim.py 300` passes in `mxdb-pg`.
-- N0–N9 PASS (2026-11-29): `pixi run n-all` runs the full dependency/transport/auth/testing/wire gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
-- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, and simple-query parsing behind `Wire`.
+- N0–N10 PASS (2026-11-30): `pixi run n-all` runs the full dependency/transport/auth/testing/wire/typed-table gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
+- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, simple-query parsing, and RowDescription OIDs behind `Wire`.
+- Wire-to-String conversions validate UTF-8 and fail closed with sanitized errors.
+- `src/typed_table.mojo` defines the driver-side schema contract consumed from generated metadata: `ColumnMeta{name, oid, nullable}` plus strict OID codecs and typed result rows. Schema generation remains owned outside this repo.
 - No flare fork patch was needed.
 
 ## Next step
 
-Proceed to the typed-table layer: consume generated table metadata, map DataRow text values to typed columns, and keep mxcore scheduler access behind the command/completion boundary.
+Reconcile the generated schema output to `ColumnMeta{name, oid, nullable}` and wire it into `query_typed`/`decode_typed_rows`; then proceed to extended query flow and connection/session pooling. Keep mxcore scheduler access behind the command/completion boundary.

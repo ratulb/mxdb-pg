@@ -70,11 +70,16 @@ def target(data: List[UInt8]) raises:
             _postgres_error(e)
     elif mode == 3:
         var fields = List[String]()
+        var oids = List[Int]()
         try:
-            parse_row_description(payload, fields)
+            parse_row_description(payload, fields, oids)
             _assert(
                 len(fields) == _be16(payload, 0),
                 "assertion failed: field count",
+            )
+            _assert(
+                len(oids) == len(fields),
+                "assertion failed: oid count",
             )
         except e:
             _postgres_error(e)

@@ -23,6 +23,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 | N7 | Do in-process and two-process tests work? | `flare.testing` | **PASS** 2026-11-29: `TestClient[H]` + `fork_server` both pass | local harness fix |
 | N8 | Does the pure-Mojo SCRAM module match RFC 7677? | `src/scram.mojo` | **PASS** 2026-11-29: `pixi run n8` matches all vector values | fix SCRAM before wire integration |
 | N9 | Does the first driver slice work end to end? | `src/net_flare.mojo`, `src/pg_wire.mojo` | **PASS** 2026-11-29: SSLRequest → TLS → SCRAM → simple query returns one row | do not proceed to typed mapping |
+| N10 | Does generated-style metadata decode DataRow text into typed columns? | `src/typed_table.mojo` | **PASS** 2026-11-30: RowDescription OIDs validated; bool/int/float/text/bytea/uuid/null decode; malformed inputs fail closed | fix codecs before schema-gen reconciliation |
 
 ## Results
 
@@ -35,5 +36,6 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 - N6 PASS: `pixi run n6` generated one-CA mTLS PKI, refused no-cert clients, kept an established connection alive across `reload_tls()`, served a new cert to fresh handshakes, and still refused no-cert clients afterward.
 - N7 PASS: `pixi run n7` passed both `TestClient[H]` and `fork_server` handler paths.
 - N8 PASS: `pixi run n8` ran `src/scram.mojo` with no flare imports and matched RFC 7677 SaltedPassword, StoredKey, ServerKey, ClientProof, ServerSignature, and server-final verification.
-- N9 PASS: `pixi run n9` ran a local TLS fake Postgres server through `FlareWire` + `PgClient`: SSLRequest `S`, SCRAM-SHA-256, ReadyForQuery, simple query, RowDescription, DataRow, and cleanup.
+- N9 PASS: `pixi run n9` ran a local TLS fake Postgres server through `FlareWire` + `PgClient`: SSLRequest `S`, SCRAM-SHA-256, ReadyForQuery, simple query, RowDescription with int4 OID, DataRow, typed decode, and cleanup.
+- N10 PASS: `pixi run n10` validated metadata shape/name/OID/arity, decoded bool/int2/int4/int8/float4/float8/text/bytea/uuid/null, and rejected malformed values with sanitized errors.
 - `pixi run n-all` passes end-to-end. No flare fork patch was needed. All direct `import flare` usage is confined to `src/net_flare.mojo` and spikes.

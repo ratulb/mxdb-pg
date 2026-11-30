@@ -1,0 +1,186 @@
+from std.collections import Dict
+from std.testing import assert_equal, assert_true
+
+from mojobox.db_store import DBStore, DbResult, DbValue
+
+from src.durable import (
+    check_durable_schema,
+    claim_outbox,
+    enqueue_outbox,
+    init_durable_schema,
+    load_instance,
+    load_reply,
+    reserve_durable_id,
+    save_instance,
+    save_reply,
+)
+
+
+struct FakeDurableDB(DBStore, Movable):
+    var sql_log: List[String]
+    var last_params: List[DbValue]
+    var version: String
+    var ids: Dict[String, Int]
+    var instance_snapshot: String
+    var reply_status: String
+    var reply_body: String
+
+    def __init__(out self):
+        self.sql_log = List[String]()
+        self.last_params = List[DbValue]()
+        self.version = String("1")
+        self.ids = Dict[String, Int]()
+        self.instance_snapshot = String()
+        self.reply_status = String()
+        self.reply_body = String()
+
+    def query(
+        mut self, sql: String, params: List[DbValue], timeout_ms: Int
+    ) raises -> DbResult:
+        _ = timeout_ms
+        self.sql_log.append(sql)
+        self.last_params = List[DbValue]()
+        for param in params:
+            self.last_params.append(param.copy())
+        var result = DbResult()
+        if sql.startswith("SELECT value FROM mx_meta"):
+            result.fields.append(String("value"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, self.version))
+            result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT next_id FROM mx_node_ids"):
+            result.fields.append(String("next_id"))
+            var node = params[0].text
+            if self.ids.get(node):
+                var row = List[DbValue]()
+                row.append(DbValue(False, String(self.ids[node])))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("INSERT INTO mx_node_ids"):
+            var node = params[0].text
+            if not self.ids.get(node):
+                self.ids[node] = Int(params[1].text)
+            return result^
+        if sql.startswith("UPDATE mx_node_ids"):
+            self.ids[params[0].text] = Int(params[1].text)
+            return result^
+        if sql.startswith("SELECT id, op, target, body, attempts FROM mx_outbox"):
+            result.fields.append(String("id"))
+            result.fields.append(String("op"))
+            result.fields.append(String("target"))
+            result.fields.append(String("body"))
+            result.fields.append(String("attempts"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, String("m1")))
+            row.append(DbValue(False, String("send")))
+            row.append(DbValue(False, String("http://node")))
+            row.append(DbValue(False, String("<message/>")))
+            row.append(DbValue(False, String("0")))
+            result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT snapshot FROM mx_instances"):
+            result.fields.append(String("snapshot"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, self.instance_snapshot))
+            result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT status, body FROM mx_replies"):
+            result.fields.append(String("status"))
+            result.fields.append(String("body"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, self.reply_status))
+            row.append(DbValue(False, self.reply_body))
+            result.rows.append(row^)
+            return result^
+        if sql.startswith("INSERT INTO mx_instances"):
+            self.instance_snapshot = params[3].text
+            return result^
+        if sql.startswith("INSERT INTO mx_replies"):
+            self.reply_status = params[1].text
+            self.reply_body = params[2].text
+            return result^
+        return result^
+
+
+def _has_sql(store: FakeDurableDB, needle: String) -> Bool:
+    for sql in store.sql_log:
+        if needle in sql:
+            return True
+    return False
+
+
+def test_init_and_schema() raises:
+    var store = FakeDurableDB()
+    init_durable_schema(store)
+    check_durable_schema(store)
+    assert_true(_has_sql(store, String("SET synchronous_commit = on")))
+    assert_true(_has_sql(store, String("CREATE TABLE IF NOT EXISTS mx_outbox")))
+    assert_true(_has_sql(store, String("CREATE TABLE IF NOT EXISTS mx_replies")))
+
+
+def test_schema_fails_closed() raises:
+    var store = FakeDurableDB()
+    store.version = String("99")
+    var failed = False
+    try:
+        check_durable_schema(store)
+    except:
+        failed = True
+    assert_true(failed)
+
+
+def test_node_ids() raises:
+    var store = FakeDurableDB()
+    assert_equal(reserve_durable_id(store, String("n1")), String("n1:1"))
+    assert_equal(reserve_durable_id(store, String("n1")), String("n1:2"))
+    assert_equal(reserve_durable_id(store, String("n2")), String("n2:1"))
+
+
+def test_outbox_and_state_helpers() raises:
+    var store = FakeDurableDB()
+    enqueue_outbox(
+        store,
+        String("n1:1"),
+        String("n1"),
+        String("send"),
+        String("http://node"),
+        String("<message/>"),
+        String("effect:1"),
+        1000,
+    )
+    assert_true(_has_sql(store, String("ON CONFLICT(dedupe_key) DO NOTHING")))
+    assert_equal(store.last_params[4].text, String("<message/>"))
+    var claimed_opt = claim_outbox(store, String("n1"), 1000)
+    var claimed = claimed_opt.take()
+    assert_equal(claimed[0], String("m1"))
+    assert_equal(claimed[3], String("<message/>"))
+    save_instance(
+        store,
+        String("n1:actor"),
+        String("n1"),
+        String("actor"),
+        String("[frame]"),
+        2,
+        1000,
+    )
+    var snapshot_opt = load_instance(store, String("n1:actor"))
+    var snapshot = snapshot_opt.take()
+    assert_equal(snapshot, String("[frame]"))
+    save_reply(store, String("c1"), 202, String("ok"), 1000)
+    var reply_opt = load_reply(store, String("c1"))
+    var reply = reply_opt.take()
+    assert_equal(reply[0], String("202"))
+    assert_equal(reply[1], String("ok"))
+
+
+def main() raises:
+    test_init_and_schema()
+    print("  ok   init and schema")
+    test_schema_fails_closed()
+    print("  ok   schema fails closed")
+    test_node_ids()
+    print("  ok   node ids")
+    test_outbox_and_state_helpers()
+    print("  ok   durable helpers")
+    print("FakeDurableDB: durable schema and helpers passed")

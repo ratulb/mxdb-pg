@@ -1,0 +1,490 @@
+from mojobox.db_store import DBStore, DbResult, DbValue
+
+comptime MX_DURABLE_SCHEMA_VERSION = 1
+comptime MX_DB_TIMEOUT_MS = 5000
+
+
+def _txt(value: String) -> DbValue:
+    return DbValue(False, value)
+
+
+def _num(value: Int) -> DbValue:
+    return DbValue(False, String(value))
+
+
+def _params1(a: String) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_txt(a))
+    return out^
+
+
+def _params2(a: String, b: String) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_txt(a))
+    out.append(_txt(b))
+    return out^
+
+
+def _value(result: DbResult, row: Int, column: Int) raises -> String:
+    if row < 0 or row >= len(result.rows):
+        raise Error("mxdb-pg: durable row missing")
+    if column < 0 or column >= len(result.rows[row]):
+        raise Error("mxdb-pg: durable column missing")
+    var value = result.rows[row][column].copy()
+    if value.is_null:
+        raise Error("mxdb-pg: durable value missing")
+    return value.text
+
+
+def _number(value: String) raises -> Int:
+    var parsed = Int(value)
+    if parsed < 0:
+        raise Error("mxdb-pg: durable counter out of range")
+    return parsed
+
+
+def durable_session_sql() -> List[String]:
+    var out = List[String]()
+    out.append(String("SET synchronous_commit = on"))
+    return out^
+
+
+def durable_ddl() -> List[String]:
+    var out = List[String]()
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "INSERT INTO mx_meta(key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_node_ids (node TEXT PRIMARY KEY, next_id BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_outbox ("
+            "id TEXT PRIMARY KEY, node TEXT NOT NULL, op TEXT NOT NULL, "
+            "target TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, "
+            "attempts INTEGER NOT NULL, next_attempt_ms BIGINT NOT NULL, "
+            "dedupe_key TEXT NOT NULL UNIQUE, created_ms BIGINT NOT NULL, "
+            "updated_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_outbox_ready_idx "
+            "ON mx_outbox(status, next_attempt_ms, id)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_inbox ("
+            "msg_id TEXT PRIMARY KEY, peer_node TEXT NOT NULL, body TEXT NOT NULL, "
+            "status TEXT NOT NULL, received_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_effects ("
+            "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
+            "generation INTEGER NOT NULL, status TEXT NOT NULL, created_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_instances ("
+            "key TEXT PRIMARY KEY, node TEXT NOT NULL, actor TEXT NOT NULL, "
+            "snapshot TEXT NOT NULL, generation INTEGER NOT NULL, updated_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_replies ("
+            "corr TEXT PRIMARY KEY, status INTEGER NOT NULL, body TEXT NOT NULL, "
+            "created_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_dead_letters ("
+            "id TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, "
+            "reason TEXT NOT NULL, failed_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_restart_counts ("
+            "key TEXT PRIMARY KEY, count BIGINT NOT NULL, updated_ms BIGINT NOT NULL)"
+        )
+    )
+    return out^
+
+
+def init_durable_schema[D: DBStore & Movable & Deinitable](mut store: D) raises:
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        for sql in durable_session_sql():
+            _ = store.query(sql, List[DbValue](), MX_DB_TIMEOUT_MS)
+        var ddl = durable_ddl()
+        for i in range(len(ddl)):
+            _ = store.query(ddl[i], List[DbValue](), MX_DB_TIMEOUT_MS)
+        _ = store.query(
+            String("INSERT INTO mx_meta(key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING"),
+            _params2(String("schema_version"), String(MX_DURABLE_SCHEMA_VERSION)),
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        raise e
+
+
+def check_durable_schema[D: DBStore & Movable & Deinitable](mut store: D) raises:
+    var result = store.query(
+        String("SELECT value FROM mx_meta WHERE key = $1"),
+        _params1(String("schema_version")),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) != 1:
+        raise Error("mxdb-pg: durable schema not initialized")
+    if _value(result, 0, 0) != String(MX_DURABLE_SCHEMA_VERSION):
+        raise Error("mxdb-pg: unsupported durable schema version")
+
+
+def reserve_durable_id[D: DBStore & Movable & Deinitable](mut store: D, node: String) raises -> String:
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var row = store.query(
+            String("SELECT next_id FROM mx_node_ids WHERE node = $1 FOR UPDATE"),
+            _params1(node),
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(row.rows) == 0:
+            _ = store.query(
+                String(
+                    "INSERT INTO mx_node_ids(node, next_id) VALUES ($1, $2) "
+                    "ON CONFLICT(node) DO NOTHING"
+                ),
+                _params2(node, String("1")),
+                MX_DB_TIMEOUT_MS,
+            )
+            row = store.query(
+                String("SELECT next_id FROM mx_node_ids WHERE node = $1 FOR UPDATE"),
+                _params1(node),
+                MX_DB_TIMEOUT_MS,
+            )
+        var next = _number(_value(row, 0, 0))
+        var result = node + String(":") + String(next)
+        _ = store.query(
+            String("UPDATE mx_node_ids SET next_id = $2 WHERE node = $1"),
+            _params2(node, String(next + 1)),
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return result^
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        raise e
+
+
+def enqueue_outbox[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D,
+    id: String,
+    node: String,
+    op: String,
+    target: String,
+    body: String,
+    dedupe_key: String,
+    now_ms: Int,
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(id))
+    params.append(_txt(node))
+    params.append(_txt(op))
+    params.append(_txt(target))
+    params.append(_txt(body))
+    params.append(_txt(String("pending")))
+    params.append(_num(0))
+    params.append(_num(now_ms))
+    params.append(_txt(dedupe_key))
+    params.append(_num(now_ms))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_outbox("
+            "id, node, op, target, body, status, attempts, next_attempt_ms, "
+            "dedupe_key, created_ms, updated_ms) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) "
+            "ON CONFLICT(dedupe_key) DO NOTHING"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def claim_outbox[D: DBStore & Movable & Deinitable](
+    mut store: D, node: String, now_ms: Int
+) raises -> Optional[List[String]]:
+    var params = List[DbValue]()
+    params.append(_txt(node))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "SELECT id, op, target, body, attempts FROM mx_outbox "
+            "WHERE node = $1 AND status = 'pending' AND next_attempt_ms <= $2 "
+            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return Optional[List[String]]()
+    var row = List[String]()
+    for i in range(len(result.rows[0])):
+        row.append(result.rows[0][i].text)
+    return Optional[List[String]](row^)
+
+
+def mark_outbox_sent[D: DBStore & Movable & Deinitable](
+    mut store: D, id: String, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(String("sent")))
+    params.append(_num(now_ms))
+    params.append(_txt(id))
+    _ = store.query(
+        String("UPDATE mx_outbox SET status = $1, updated_ms = $2 WHERE id = $3"),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def mark_outbox_failed[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D, id: String, attempts: Int, next_attempt_ms: Int, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(String("pending")))
+    params.append(_num(attempts))
+    params.append(_num(next_attempt_ms))
+    params.append(_num(now_ms))
+    params.append(_txt(id))
+    _ = store.query(
+        String(
+            "UPDATE mx_outbox SET status = $1, attempts = $2, "
+            "next_attempt_ms = $3, updated_ms = $4 WHERE id = $5"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def dead_letter_outbox[D: DBStore & Movable & Deinitable](
+    mut store: D, id: String, target: String, body: String, reason: String, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(id))
+    params.append(_txt(target))
+    params.append(_txt(body))
+    params.append(_txt(reason))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_dead_letters(id, target, body, reason, failed_ms) "
+            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT(id) DO NOTHING"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    var update = List[DbValue]()
+    update.append(_txt(String("dead")))
+    update.append(_num(now_ms))
+    update.append(_txt(id))
+    _ = store.query(
+        String("UPDATE mx_outbox SET status = $1, updated_ms = $2 WHERE id = $3"),
+        update,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def record_inbox[D: DBStore & Movable & Deinitable](
+    mut store: D, msg_id: String, peer_node: String, body: String, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(msg_id))
+    params.append(_txt(peer_node))
+    params.append(_txt(body))
+    params.append(_txt(String("new")))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_inbox(msg_id, peer_node, body, status, received_ms) "
+            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT(msg_id) DO NOTHING"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def record_effect[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D,
+    effect_id: String,
+    actor: String,
+    scope: String,
+    generation: Int,
+    status: String,
+    now_ms: Int,
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_txt(actor))
+    params.append(_txt(scope))
+    params.append(_num(generation))
+    params.append(_txt(status))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_effects("
+            "effect_id, actor, scope, generation, status, created_ms) "
+            "VALUES ($1, $2, $3, $4, $5, $6) "
+            "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def save_instance[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D,
+    key: String,
+    node: String,
+    actor: String,
+    snapshot: String,
+    generation: Int,
+    now_ms: Int,
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(key))
+    params.append(_txt(node))
+    params.append(_txt(actor))
+    params.append(_txt(snapshot))
+    params.append(_num(generation))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_instances("
+            "key, node, actor, snapshot, generation, updated_ms) "
+            "VALUES ($1, $2, $3, $4, $5, $6) "
+            "ON CONFLICT(key) DO UPDATE SET snapshot = EXCLUDED.snapshot, "
+            "generation = EXCLUDED.generation, updated_ms = EXCLUDED.updated_ms"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def load_instance[D: DBStore & Movable & Deinitable](
+    mut store: D, key: String
+) raises -> Optional[String]:
+    var result = store.query(
+        String("SELECT snapshot FROM mx_instances WHERE key = $1"),
+        _params1(key),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return Optional[String]()
+    return Optional[String](_value(result, 0, 0))
+
+
+def save_reply[D: DBStore & Movable & Deinitable](
+    mut store: D, corr: String, status: Int, body: String, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(corr))
+    params.append(_num(status))
+    params.append(_txt(body))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_replies(corr, status, body, created_ms) "
+            "VALUES ($1, $2, $3, $4) ON CONFLICT(corr) DO UPDATE SET "
+            "status = EXCLUDED.status, body = EXCLUDED.body"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def load_reply[D: DBStore & Movable & Deinitable](
+    mut store: D, corr: String
+) raises -> Optional[List[String]]:
+    var result = store.query(
+        String("SELECT status, body FROM mx_replies WHERE corr = $1"),
+        _params1(corr),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return Optional[List[String]]()
+    var out = List[String]()
+    out.append(_value(result, 0, 0))
+    out.append(_value(result, 0, 1))
+    return Optional[List[String]](out^)
+
+
+def record_restart[D: DBStore & Movable & Deinitable](
+    mut store: D, key: String, now_ms: Int
+) raises -> Int:
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var row = store.query(
+            String("SELECT count FROM mx_restart_counts WHERE key = $1 FOR UPDATE"),
+            _params1(key),
+            MX_DB_TIMEOUT_MS,
+        )
+        var count = 1
+        if len(row.rows) != 0:
+            count = _number(_value(row, 0, 0)) + 1
+        _ = store.query(
+            String(
+                "INSERT INTO mx_restart_counts(key, count, updated_ms) VALUES ($1, $2, $3) "
+                "ON CONFLICT(key) DO UPDATE SET count = EXCLUDED.count, "
+                "updated_ms = EXCLUDED.updated_ms"
+            ),
+            _params3_count(key, count, now_ms),
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return count
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        raise e
+
+
+def _params3_count(key: String, count: Int, now_ms: Int) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_txt(key))
+    out.append(_num(count))
+    out.append(_num(now_ms))
+    return out^

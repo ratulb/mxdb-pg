@@ -5,9 +5,30 @@ channels = ["https://conda.modular.com/max", "conda-forge"]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 preview = ["pixi-build"]
 
+[package]
+name = "mxdb-pg"
+version = "0.1.0"
+
+[package.build]
+backend = { name = "pixi-build-mojo", version = "*" }
+
+[package.build-dependencies]
+mojo-compiler = ">=1.2.0"
+flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
+
+[package.build.config.pkg]
+name = "src"
+path = "src"
+
+[package.run-dependencies]
+flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
+
 [dependencies]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
 
 [feature.fuzz.dependencies]
 mozz = { git = "https://github.com/ehsanmok/mozz.git", tag = "v0.2.2" }
@@ -37,8 +58,10 @@ n12-spike = "mojo -I . spikes/n12_extended_query.mojo"
 n12 = { depends-on = ["n1-certs", "n12-spike"] }
 n13 = "mojo -I . spikes/n13_pool.mojo"
 n14 = "mojo -I . spikes/n14_statement_cache.mojo"
+n16 = "mojo -I . spikes/n16_db_store.mojo"
+n17 = "mojo run -I . spikes/n17_durable.mojo"
 n123 = { depends-on = ["n1", "n2", "n3"] }
-n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14"] }
+n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14", "n16", "n17"] }
 
 [feature.fuzz.tasks]
 fuzz-scram = "mojo -I . fuzz/fuzz_scram.mojo"

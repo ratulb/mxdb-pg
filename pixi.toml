@@ -15,7 +15,7 @@ backend = { name = "pixi-build-mojo", version = "*" }
 [package.build-dependencies]
 mojo-compiler = ">=1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "c5c800f565df8799ff8756716abf632766f0a1b7" }
 
 [package.build.config.pkg]
 name = "src"
@@ -23,12 +23,12 @@ path = "src"
 
 [package.run-dependencies]
 flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "c5c800f565df8799ff8756716abf632766f0a1b7" }
 
 [dependencies]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "fcaf292c9b7e5c1c684656802b630b2d7cc050ff" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "c5c800f565df8799ff8756716abf632766f0a1b7" }
 
 [feature.fuzz.dependencies]
 mozz = { git = "https://github.com/ehsanmok/mozz.git", tag = "v0.2.2" }

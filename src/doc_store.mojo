@@ -15,7 +15,7 @@ from mojobox.xmlform import Limits, data_limits
 from mojobox.fault import fault, fault_code
 from mojobox.ddl import pg_name, quote_ident
 from mojobox.db_store import DBStore, DbResult, DbValue, DbError
-from src.db_faults import map_pg_error
+from src.db_faults import map_pg_error, sqlstate_of, subcode_of
 from mojobox.doc_store import (
     DOC_DEL,
     DOC_PUT,
@@ -470,8 +470,59 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
     def _begin(mut self, timeout_ms: Int) raises:
         _ = self._query("BEGIN", List[DbValue](), timeout_ms)
 
-    def _commit(mut self, timeout_ms: Int) raises:
-        _ = self._query("COMMIT", List[DbValue](), timeout_ms)
+    def _commit(mut self, idem_key: String, timeout_ms: Int) raises:
+        try:
+            _ = self._query("COMMIT", List[DbValue](), timeout_ms)
+        except e:
+            var text = String(e)
+            if idem_key.byte_length() > 0 and sqlstate_of(text).byte_length() == 0:
+                raise fault("native", "indeterminate: commit outcome unknown; settle mx_txn before retry: " + text)
+            raise e
+
+    def settle_txn(
+        mut self, idem_key: String, request_hash: String, timeout_ms: Int
+    ) raises -> TxnResult:
+        self._begin(timeout_ms)
+        try:
+            self._lock_txn(idem_key, timeout_ms)
+            var prior = self._load_txn(idem_key, request_hash, timeout_ms)
+            if prior:
+                self._rollback(timeout_ms)
+                return prior.take()
+            var params = List[DbValue]()
+            params.append(_txt(idem_key))
+            params.append(_txt(request_hash))
+            params.append(_txt("cancelled"))
+            params.append(_txt(""))
+            _ = self._query(
+                "INSERT INTO " + _qname(self.pg_schema, "mx_txn")
+                + " (\"id\", \"request_hash\", \"state\", \"result\") VALUES ($1, $2, $3, $4) ON CONFLICT (\"id\") DO NOTHING",
+                params,
+                timeout_ms,
+            )
+            self._commit(String(), timeout_ms)
+        except e:
+            self._rollback(timeout_ms)
+            var text = String(e)
+            if sqlstate_of(text).byte_length() == 0:
+                raise fault("native", "indeterminate: mx_txn settlement lookup failed: " + text)
+            raise e
+        raise fault("native", "transient: write outcome indeterminate; tombstone present")
+
+    def prune_mx_txn(mut self, retention_days: Int, timeout_ms: Int) raises -> Int:
+        var days = retention_days
+        if days < 1:
+            days = 1
+        var params = List[DbValue]()
+        params.append(_txt(String(days)))
+        var result = self._query(
+            "DELETE FROM " + _qname(self.pg_schema, "mx_txn")
+            + " WHERE "committed_at" < now() - ($1::text || ' days')::interval RETURNING "id"",
+            params,
+            timeout_ms,
+        )
+        _check(result)
+        return len(result.rows)
 
     def _load_txn(
         mut self, idem_key: String, request_hash: String, timeout_ms: Int
@@ -521,12 +572,20 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
             timeout_ms,
         )
 
+    def _reject_mx_attrs(self, body: XMLform) raises:
+        for name in body.attributeNames():
+            if name.startswith("mx_"):
+                raise fault("type", "document body must not contain mx_* attributes")
+        for child in body.children():
+            self._reject_mx_attrs(child)
+
     def _write_put(
         mut self, d: DocDef, ref op: TxnOp, timeout_ms: Int
     ) raises -> Int:
         if not op.body:
             raise fault("type", "PUT requires a body")
         var body = op.body.value().copy()
+        self._reject_mx_attrs(body)
         var validated = validate_instance(self.schema, d.name, body)
         var key = op.key.copy()
         if key.byte_length() == 0:
@@ -736,7 +795,14 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
                     raise fault("type", "unknown txn op '" + op.kind + "'")
             if idem:
                 self._store_txn(req.idem_key, req.request_hash, out, timeout_ms)
-            self._commit(timeout_ms)
+            try:
+                self._commit(req.idem_key if idem else String(), timeout_ms)
+            except e:
+                self._rollback(timeout_ms)
+                var text = String(e)
+                if idem and (String(text).find("indeterminate") >= 0):
+                    return self.settle_txn(req.idem_key, req.request_hash, timeout_ms)
+                raise e
             return out^
         except e:
             self._rollback(timeout_ms)

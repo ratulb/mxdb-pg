@@ -408,6 +408,84 @@ def test_txn(mut t: Tally) raises:
     t.check("txn replay rollback", saw_rb)
 
 
+
+struct FailingCommitDB(DBStore, Movable):
+    var db: FakeDB
+    var fail_commit: Bool
+
+    def __init__(out self, var db: FakeDB, fail_commit: Bool):
+        self.db = db^
+        self.fail_commit = fail_commit
+
+    def query(
+        mut self, sql: String, params: List[DbValue], timeout_ms: Int
+    ) raises -> DbResult:
+        if self.fail_commit and sql == "COMMIT":
+            raise Error("connection lost")
+        return self.db.query(sql, params, timeout_ms)
+
+
+def test_hardening(mut t: Tally) raises:
+    # mx_* attribute rejected
+    var db = FakeDB()
+    db.push(_result(List[List[DbValue]]()))  # BEGIN
+    var store = PostgresDocStore(db^, _schema(), "acme_shop")
+    var req = TxnReq("shop", List[TxnOp](), "", "")
+    req.ops.append(TxnOp(DOC_PUT, "customer", "00000000-0000-0000-0000-000000000001", 0, False,
+        Optional[XMLform](XMLform.parse('<customer mx_rev="9"><id>00000000-0000-0000-0000-000000000001</id></customer>'))))
+    var rejected = False
+    try:
+        _ = store.txn(req, 100)
+    except e:
+        rejected = fault_code(String(e)) == "type"
+    t.check("mx_* attr rejected", rejected)
+
+    # tombstone replay on lookup
+    var db2 = FakeDB()
+    db2.push(_result(List[List[DbValue]]()))  # BEGIN
+    db2.push(_result(List[List[DbValue]]()))  # lock
+    var rows = List[List[DbValue]]()
+    rows.append(_three("h", "cancelled", ""))
+    db2.push(_result(rows^))
+    db2.push(_result(List[List[DbValue]]()))  # ROLLBACK
+    var store2 = PostgresDocStore(db2^, _schema(), "acme_shop")
+    var tomb = False
+    try:
+        var req2 = TxnReq("shop", List[TxnOp](), "idem-t", "h")
+        req2.ops.append(TxnOp(DOC_PUT, "customer", "00000000-0000-0000-0000-000000000001", 0, False,
+            Optional[XMLform](XMLform.parse('<customer><id>00000000-0000-0000-0000-000000000001</id></customer>'))))
+        _ = store2.txn(req2, 100)
+    except e:
+        tomb = fault_code(String(e)) == "native" and String(e).find("transient") >= 0
+    t.check("tombstone transient", tomb)
+
+    # indeterminate commit settles: commit fails, settle sees committed result
+    var inner = FakeDB()
+    inner.push(_result(List[List[DbValue]]()))  # BEGIN
+    inner.push(_result(List[List[DbValue]]()))  # lock
+    inner.push(_result(List[List[DbValue]]()))  # lookup none
+    var ins = List[List[DbValue]]()
+    ins.append(_one("1"))
+    inner.push(_result(ins^))  # insert
+    inner.push(_result(List[List[DbValue]]()))  # store mx_txn
+    # COMMIT fails in wrapper
+    inner.push(_result(List[List[DbValue]]()))  # ROLLBACK after failed commit
+    inner.push(_result(List[List[DbValue]]()))  # settle BEGIN
+    inner.push(_result(List[List[DbValue]]()))  # settle lock
+    var settled_rows = List[List[DbValue]]()
+    settled_rows.append(_three("h3", "committed", "1"))
+    inner.push(_result(settled_rows^))
+    inner.push(_result(List[List[DbValue]]()))  # settle ROLLBACK
+    var wrap = FailingCommitDB(inner^, True)
+    var store3 = PostgresDocStore(wrap^, _schema(), "acme_shop")
+    var req3 = TxnReq("shop", List[TxnOp](), "idem-3", "h3")
+    req3.ops.append(TxnOp(DOC_PUT, "customer", "00000000-0000-0000-0000-000000000001", 0, False,
+        Optional[XMLform](XMLform.parse('<customer><id>00000000-0000-0000-0000-000000000001</id></customer>'))))
+    var out = store3.txn(req3, 100)
+    t.check("settled after indeterminate commit", len(out.revs) == 1)
+    t.eq("settled rev", String(out.revs[0]), "1")
+
+
 def main() raises:
     var t = Tally()
     test_faults(t)
@@ -415,6 +493,7 @@ def main() raises:
     test_scan(t)
     test_referrers(t)
     test_txn(t)
+    test_hardening(t)
     test_rejects(t)
     print("")
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")

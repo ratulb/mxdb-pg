@@ -205,6 +205,15 @@ def test_real(mut t: Tally) raises:
     t.check("referrer row", len(refs.rows) == 1)
     t.eq("referrer key", refs.rows[0].key, "10")
 
+    # settle/prune hooks on real PG
+    var settle_req = TxnReq("shop", List[TxnOp](), "idem-s", "hash-s")
+    settle_req.ops.append(_put_customer("77", "Zed"))
+    _ = store.txn(settle_req, 5000)
+    var settled = store.settle_txn("idem-s", "hash-s", 5000)
+    t.check("settle returns committed", len(settled.revs) == 1)
+    var pruned = store.prune_mx_txn(0, 5000)
+    t.check("prune returns count", pruned >= 0)
+
     reset(store.db, pg_schema)
 
 

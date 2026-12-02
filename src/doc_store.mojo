@@ -236,6 +236,32 @@ def _decode_revs(text: String) raises -> TxnResult:
         if p.byte_length() > 0:
             result.revs.append(Int(p))
     return result^
+
+
+def _fnv1a64_hex(text: String) -> String:
+    var h = UInt64(0xCBF29CE484222325)
+    for b in text.as_bytes():
+        h = (h ^ UInt64(b)) * UInt64(0x100000001B3)
+    var digits = "0123456789abcdef"
+    var out = String()
+    for i in range(16):
+        var nib = Int((h >> UInt64(60 - 4 * i)) & 0xF)
+        out += String(digits[byte=nib])
+    return out^
+
+
+def _request_hash(req: TxnReq) -> String:
+    var s = String("schema=") + req.schema + ";"
+    for i in range(len(req.ops)):
+        ref op = req.ops[i]
+        s += "op=" + op.kind + "|doc=" + op.doc + "|key=" + op.key
+        s += "|expect=" + String(op.expect_rev)
+        s += "|blind=" + (String("1") if op.blind else String("0"))
+        s += "|body="
+        if op.body:
+            s += canonical(op.body.value().copy())
+        s += ";"
+    return _fnv1a64_hex(s)
 def _page(
     result: DbResult, bodies: Bool, limit: Int, max_bytes: Int
 ) raises -> ScanPage:
@@ -775,11 +801,14 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         if len(req.ops) == 0:
             return TxnResult()
         var idem = req.idem_key.byte_length() > 0
+        var req_hash = req.request_hash.copy()
+        if idem and req_hash.byte_length() == 0:
+            req_hash = _request_hash(req)
         self._begin(timeout_ms)
         try:
             if idem:
                 self._lock_txn(req.idem_key, timeout_ms)
-                var prior = self._load_txn(req.idem_key, req.request_hash, timeout_ms)
+                var prior = self._load_txn(req.idem_key, req_hash, timeout_ms)
                 if prior:
                     self._rollback(timeout_ms)
                     return prior.take()
@@ -794,14 +823,14 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
                 else:
                     raise fault("type", "unknown txn op '" + op.kind + "'")
             if idem:
-                self._store_txn(req.idem_key, req.request_hash, out, timeout_ms)
+                self._store_txn(req.idem_key, req_hash, out, timeout_ms)
             try:
                 self._commit(req.idem_key if idem else String(), timeout_ms)
             except e:
                 self._rollback(timeout_ms)
                 var text = String(e)
                 if idem and (String(text).find("indeterminate") >= 0):
-                    return self.settle_txn(req.idem_key, req.request_hash, timeout_ms)
+                    return self.settle_txn(req.idem_key, req_hash, timeout_ms)
                 raise e
             return out^
         except e:

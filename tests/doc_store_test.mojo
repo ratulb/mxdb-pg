@@ -1,9 +1,9 @@
 from std.collections import List
 
-from mojobox import parse_schema, Schema
+from mojobox import parse_schema, Schema, XMLform
 from mojobox.fault import fault_code
 from mojobox.db_store import DBStore, DbResult, DbValue
-from mojobox.doc_store import GetReq, ScanReq, RefReq
+from mojobox.doc_store import GetReq, ScanReq, RefReq, TxnReq, TxnOp, DOC_PUT
 from src.doc_store import PostgresDocStore
 from src.db_faults import sqlstate_of, subcode_of, map_pg_error
 
@@ -312,12 +312,109 @@ def test_faults(mut t: Tally) raises:
     t.check("mapped unknown no subcode", String(unknown).find("native: postgres") >= 0)
 
 
+
+def _two(col1: String, col2: String) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_cell(col1))
+    out.append(_cell(col2))
+    return out^
+
+
+def _three(col1: String, col2: String, col3: String) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_cell(col1))
+    out.append(_cell(col2))
+    out.append(_cell(col3))
+    return out^
+
+
+def _one(col1: String) -> List[DbValue]:
+    var out = List[DbValue]()
+    out.append(_cell(col1))
+    return out^
+
+
+def test_txn(mut t: Tally) raises:
+    var db = FakeDB()
+    # BEGIN
+    db.push(_result(List[List[DbValue]]()))
+    # advisory lock
+    db.push(_result(List[List[DbValue]]()))
+    # mx_txn lookup: none
+    db.push(_result(List[List[DbValue]]()))
+    # insert returning mx_rev
+    var ins_rows = List[List[DbValue]]()
+    ins_rows.append(_one("1"))
+    db.push(_result(ins_rows^))
+    # delete link table
+    db.push(_result(List[List[DbValue]]()))
+    # store mx_txn
+    db.push(_result(List[List[DbValue]]()))
+    # COMMIT
+    db.push(_result(List[List[DbValue]]()))
+
+    var store = PostgresDocStore(db^, _schema(), "acme_shop")
+    var req = TxnReq("shop", List[TxnOp](), "idem-1", "hash-1")
+    var op = TxnOp(
+        DOC_PUT,
+        "customer",
+        "00000000-0000-0000-0000-000000000001",
+        0,
+        False,
+        Optional[XMLform](XMLform.parse('<customer><id>00000000-0000-0000-0000-000000000001</id></customer>')),
+    )
+    req.ops.append(op^)
+    var out = store.txn(req, 100)
+    t.check("txn one rev", len(out.revs) == 1)
+    t.eq("txn rev", String(out.revs[0]), "1")
+    var saw_begin = False
+    var saw_lock = False
+    var saw_lookup = False
+    var saw_store = False
+    var saw_commit = False
+    for q in store.db.queries:
+        if q == "BEGIN":
+            saw_begin = True
+        if q.find("pg_advisory_xact_lock") >= 0:
+            saw_lock = True
+        if q.find("FROM \"acme_shop\".\"mx_txn\"") >= 0:
+            saw_lookup = True
+        if q.find("INSERT INTO \"acme_shop\".\"mx_txn\"") >= 0:
+            saw_store = True
+        if q == "COMMIT":
+            saw_commit = True
+    t.check("txn begin", saw_begin)
+    t.check("txn lock", saw_lock)
+    t.check("txn lookup", saw_lookup)
+    t.check("txn store", saw_store)
+    t.check("txn commit", saw_commit)
+
+    # replay: BEGIN, lock, lookup returns committed result
+    var db2 = FakeDB()
+    db2.push(_result(List[List[DbValue]]()))  # BEGIN
+    db2.push(_result(List[List[DbValue]]()))  # lock
+    var replay_rows = List[List[DbValue]]()
+    replay_rows.append(_three("hash-1", "committed", "1"))
+    db2.push(_result(replay_rows^))
+    db2.push(_result(List[List[DbValue]]()))  # ROLLBACK
+    var store2 = PostgresDocStore(db2^, _schema(), "acme_shop")
+    var out2 = store2.txn(req, 100)
+    t.check("txn replay rows", len(out2.revs) == 1)
+    t.eq("txn replay rev", String(out2.revs[0]), "1")
+    var saw_rb = False
+    for q in store2.db.queries:
+        if q == "ROLLBACK":
+            saw_rb = True
+    t.check("txn replay rollback", saw_rb)
+
+
 def main() raises:
     var t = Tally()
     test_faults(t)
     test_get(t)
     test_scan(t)
     test_referrers(t)
+    test_txn(t)
     test_rejects(t)
     print("")
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")

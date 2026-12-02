@@ -1,20 +1,24 @@
-"""Postgres `DocStore` implementation (read paths).
+"""Postgres `DocStore` implementation.
 
 The store owns one resolved service namespace (`<service>_<dbschema>`) and a
 `Schema`. Table and column names come from `generate_ddl`; reads parse
-`mx_body` exactly once and return `XMLform` handles. Writes (`txn`) land in a
-later slice.
+`mx_body` exactly once and return `XMLform` handles. `txn` runs one
+transaction per effect, synchronizes link/unique columns from the validated
+body, and uses `mx_txn` for idempotent replay when `idem_key` is present.
 """
 
 from std.collections import Dict, List
 
-from mojobox import XMLform, Schema, DocDef, Member
+from mojobox import XMLform, Schema, DocDef, Member, validate_instance, canonical
+from mojobox.instance import Validated
 from mojobox.xmlform import Limits, data_limits
-from mojobox.fault import fault
+from mojobox.fault import fault, fault_code
 from mojobox.ddl import pg_name, quote_ident
 from mojobox.db_store import DBStore, DbResult, DbValue, DbError
 from src.db_faults import map_pg_error
 from mojobox.doc_store import (
+    DOC_DEL,
+    DOC_PUT,
     DocStore,
     GetReq,
     ScanReq,
@@ -22,6 +26,7 @@ from mojobox.doc_store import (
     DocRead,
     DocRow,
     ScanPage,
+    TxnOp,
     TxnReq,
     TxnResult,
 )
@@ -32,6 +37,76 @@ comptime KEY_MAX_BYTES = 512
 
 comptime LINK_SINGLE = 0
 comptime LINK_MANY = 1
+
+
+@fieldwise_init
+struct LinkValue(Copyable, Movable):
+    var table: String
+    var ord: Int
+    var target: String
+
+
+def _ref_path(path: String) -> String:
+    var out = String()
+    var depth = 0
+    var b = path.as_bytes()
+    for i in range(len(b)):
+        var c = b[i]
+        if c == 91:
+            depth += 1
+        elif c == 93:
+            if depth > 0:
+                depth -= 1
+        elif depth == 0:
+            out += chr(Int(c))
+    return out^
+
+
+def _key_for_doc(d: DocDef, key: String) -> String:
+    if key.byte_length() > 0:
+        return key.copy()
+    return d.key.copy()
+
+
+def _link_tables(d: DocDef) -> Dict[String, String]:
+    var out = Dict[String, String]()
+    for m in d.members:
+        if m.is_link() and not m.weak and m.many:
+            out[m.name] = pg_name(d.name + "__" + m.name)
+    for l in d.lists:
+        for m in l.members:
+            if m.is_link() and not m.weak:
+                out[l.name + "/" + m.name] = pg_name(d.name + "__" + l.name + "__" + m.name)
+    return out^
+
+
+def _single_link_cols(d: DocDef) -> List[String]:
+    var out = List[String]()
+    for m in d.members:
+        if m.is_link() and not m.weak and not m.many:
+            out.append(m.name.copy())
+    return out^
+
+
+def _unique_cols(d: DocDef) -> List[String]:
+    var out = List[String]()
+    for m in d.members:
+        if m.is_field() and m.unique and m.name != d.key:
+            out.append(m.name.copy())
+    return out^
+
+
+def _doc_table_cols(d: DocDef) -> List[String]:
+    var cols = List[String]()
+    cols.append(d.key.copy())
+    cols.append(String("mx_rev"))
+    cols.append(String("mx_body"))
+    for c in _single_link_cols(d):
+        cols.append(c.copy())
+    for c in _unique_cols(d):
+        if c not in cols:
+            cols.append(c.copy())
+    return cols^
 
 
 @fieldwise_init
@@ -142,6 +217,25 @@ def _parse_body(text: String, max_bytes: Int) raises -> XMLform:
     return XMLform.parse(text, limits)
 
 
+
+def _encode_revs(result: TxnResult) -> String:
+    var out = String()
+    for i in range(len(result.revs)):
+        if i > 0:
+            out += ","
+        out += String(result.revs[i])
+    return out^
+
+
+def _decode_revs(text: String) raises -> TxnResult:
+    var result = TxnResult()
+    if text.byte_length() == 0:
+        return result^
+    for part in text.split(","):
+        var p = String(part)
+        if p.byte_length() > 0:
+            result.revs.append(Int(p))
+    return result^
 def _page(
     result: DbResult, bodies: Bool, limit: Int, max_bytes: Int
 ) raises -> ScanPage:
@@ -367,6 +461,293 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         _check(result)
         return _page(result, req.bodies, req.limit, max_bytes)
 
+    def _rollback(mut self, timeout_ms: Int):
+        try:
+            _ = self.db.query("ROLLBACK", List[DbValue](), timeout_ms)
+        except:
+            pass
+
+    def _begin(mut self, timeout_ms: Int) raises:
+        _ = self._query("BEGIN", List[DbValue](), timeout_ms)
+
+    def _commit(mut self, timeout_ms: Int) raises:
+        _ = self._query("COMMIT", List[DbValue](), timeout_ms)
+
+    def _txn_row(self, result: DbResult) raises -> (Bool, String, String, String):
+        if len(result.rows) == 0:
+            return (False, String(), String(), String())
+        return (
+            True,
+            _text(result, 0, 0),
+            _text(result, 0, 1),
+            _text(result, 0, 2),
+        )
+
+    def _load_txn(
+        mut self, idem_key: String, request_hash: String, timeout_ms: Int
+    ) raises -> Optional[TxnResult]:
+        var params = List[DbValue]()
+        params.append(_txt(idem_key))
+        var result = self._query(
+            "SELECT \"request_hash\", \"state\", \"result\" FROM "
+            + _qname(self.pg_schema, "mx_txn")
+            + " WHERE \"id\" = $1",
+            params,
+            timeout_ms,
+        )
+        _check(result)
+        if len(result.rows) == 0:
+            return Optional[TxnResult]()
+        var row_hash = _text(result, 0, 0)
+        var state = _text(result, 0, 1)
+        var stored = _text(result, 0, 2)
+        if state == "cancelled":
+            raise fault("native", "transient: write outcome indeterminate; tombstone present")
+        if row_hash != request_hash:
+            raise fault("native", "conflict: idempotency key reused with different request")
+        return Optional[TxnResult](_decode_revs(stored))
+
+    def _store_txn(
+        mut self, idem_key: String, request_hash: String, result: TxnResult, timeout_ms: Int
+    ) raises:
+        var params = List[DbValue]()
+        params.append(_txt(idem_key))
+        params.append(_txt(request_hash))
+        params.append(_txt("committed"))
+        params.append(_txt(_encode_revs(result)))
+        _ = self._query(
+            "INSERT INTO " + _qname(self.pg_schema, "mx_txn")
+            + " (\"id\", \"request_hash\", \"state\", \"result\") VALUES ($1, $2, $3, $4)",
+            params,
+            timeout_ms,
+        )
+
+    def _lock_txn(mut self, idem_key: String, timeout_ms: Int) raises:
+        var params = List[DbValue]()
+        params.append(_txt(idem_key))
+        _ = self._query(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            params,
+            timeout_ms,
+        )
+
+    def _write_put(
+        mut self, d: DocDef, ref op: TxnOp, timeout_ms: Int
+    ) raises -> Int:
+        if not op.body:
+            raise fault("type", "PUT requires a body")
+        var body = op.body.value().copy()
+        var validated = validate_instance(self.schema, d.name, body)
+        var key = op.key.copy()
+        if key.byte_length() == 0:
+            key = validated.key.copy()
+        if key != validated.key:
+            raise fault("type", "PUT key does not match body key")
+        _validate_key(key, _key_type(d))
+        var body_text = canonical(body)
+        if body_text.byte_length() > DOC_MAX_BYTES:
+            raise fault("limit", "document exceeds max_scan_bytes")
+        var cols = _doc_table_cols(d)
+        var values = List[DbValue]()
+        values.append(_txt(key))
+        # mx_rev placeholder for insert; update computes
+        values.append(_txt("1"))
+        values.append(_txt(body_text))
+        var single = _single_link_cols(d)
+        for c in single:
+            var found = False
+            for r in validated.refs:
+                if not r.weak and _ref_path(r.path) == c:
+                    values.append(_txt(r.key))
+                    found = True
+                    break
+            if not found:
+                values.append(_null())
+        var uniques = _unique_cols(d)
+        for c in uniques:
+            var found_u = False
+            for u in validated.uniques:
+                if u.field == c:
+                    values.append(_txt(u.value))
+                    found_u = True
+                    break
+            if not found_u:
+                values.append(_null())
+        var rev: Int
+        if op.blind:
+            rev = self._upsert_doc(d, cols, values, timeout_ms)
+        elif op.expect_rev <= 0:
+            rev = self._insert_doc(d, cols, values, timeout_ms)
+        else:
+            rev = self._update_doc(d, cols, values, op.expect_rev, timeout_ms)
+        self._sync_links(d, key, validated, timeout_ms)
+        return rev
+
+    def _insert_doc(
+        mut self, d: DocDef, cols: List[String], values: List[DbValue], timeout_ms: Int
+    ) raises -> Int:
+        var q = String("INSERT INTO ") + _qname(self.pg_schema, pg_name(d.name)) + " ("
+        for i in range(len(cols)):
+            if i > 0:
+                q += ", "
+            q += quote_ident(cols[i])
+        q += ") VALUES ("
+        for i in range(len(cols)):
+            if i > 0:
+                q += ", "
+            q += "$" + String(i + 1)
+        q += ") ON CONFLICT (" + quote_ident(d.key) + ") DO NOTHING RETURNING \"mx_rev\""
+        var result = self._query(q, values, timeout_ms)
+        _check(result)
+        if len(result.rows) == 0:
+            raise fault("native", "conflict: EXPECT_REV=0 but document exists")
+        return _number(_text(result, 0, 0))
+
+    def _update_doc(
+        mut self, d: DocDef, cols: List[String], values: List[DbValue], expect_rev: Int, timeout_ms: Int
+    ) raises -> Int:
+        # values: key, mx_rev(ignored), body, extras...
+        var q = String("UPDATE ") + _qname(self.pg_schema, pg_name(d.name)) + " SET \"mx_rev\" = \"mx_rev\" + 1"
+        var params = List[DbValue]()
+        var pi = 1
+        # body
+        q += ", \"mx_body\" = $" + String(pi)
+        params.append(values[2].copy())
+        pi += 1
+        var col_idx = 3
+        for c in _single_link_cols(d):
+            q += ", " + quote_ident(c) + " = $" + String(pi)
+            params.append(values[col_idx].copy())
+            pi += 1
+            col_idx += 1
+        for c in _unique_cols(d):
+            q += ", " + quote_ident(c) + " = $" + String(pi)
+            params.append(values[col_idx].copy())
+            pi += 1
+            col_idx += 1
+        q += " WHERE " + quote_ident(d.key) + " = $" + String(pi)
+        params.append(values[0].copy())
+        pi += 1
+        q += " AND \"mx_rev\" = $" + String(pi) + " RETURNING \"mx_rev\""
+        params.append(_txt(String(expect_rev)))
+        var result = self._query(q, params, timeout_ms)
+        _check(result)
+        if len(result.rows) == 0:
+            raise fault("native", "conflict: EXPECT_REV mismatch")
+        return _number(_text(result, 0, 0))
+
+    def _upsert_doc(
+        mut self, d: DocDef, cols: List[String], values: List[DbValue], timeout_ms: Int
+    ) raises -> Int:
+        var q = String("INSERT INTO ") + _qname(self.pg_schema, pg_name(d.name)) + " ("
+        for i in range(len(cols)):
+            if i > 0:
+                q += ", "
+            q += quote_ident(cols[i])
+        q += ") VALUES ("
+        for i in range(len(cols)):
+            if i > 0:
+                q += ", "
+            q += "$" + String(i + 1)
+        q += ") ON CONFLICT (" + quote_ident(d.key) + ") DO UPDATE SET \"mx_rev\" = "
+        q += _qname(self.pg_schema, pg_name(d.name)) + ".\"mx_rev\" + 1, \"mx_body\" = EXCLUDED.\"mx_body\""
+        for c in _single_link_cols(d):
+            q += ", " + quote_ident(c) + " = EXCLUDED." + quote_ident(c)
+        for c in _unique_cols(d):
+            q += ", " + quote_ident(c) + " = EXCLUDED." + quote_ident(c)
+        q += " RETURNING \"mx_rev\""
+        var result = self._query(q, values, timeout_ms)
+        _check(result)
+        if len(result.rows) == 0:
+            raise fault("native", "conflict: blind upsert failed")
+        return _number(_text(result, 0, 0))
+
+    def _sync_links(
+        mut self, d: DocDef, key: String, validated: Validated, timeout_ms: Int
+    ) raises:
+        var link_tables = _link_tables(d)
+        for entry in link_tables.items():
+            var params = List[DbValue]()
+            params.append(_txt(key))
+            _ = self._query(
+                "DELETE FROM " + _qname(self.pg_schema, entry.value)
+                + " WHERE \"owner\" = $1",
+                params,
+                timeout_ms,
+            )
+        var ords = Dict[String, Int]()
+        for r in validated.refs:
+            if r.weak:
+                continue
+            var path = _ref_path(r.path)
+            if path not in link_tables:
+                continue
+            var table = link_tables[path]
+            var ord = 1
+            if path in ords:
+                ord = ords[path] + 1
+            ords[path] = ord
+            var params = List[DbValue]()
+            params.append(_txt(key))
+            params.append(_txt(String(ord)))
+            params.append(_txt(r.key))
+            _ = self._query(
+                "INSERT INTO " + _qname(self.pg_schema, table)
+                + " (\"owner\", \"ord\", \"target\") VALUES ($1, $2, $3)",
+                params,
+                timeout_ms,
+            )
+
+    def _write_del(
+        mut self, d: DocDef, ref op: TxnOp, timeout_ms: Int
+    ) raises -> Int:
+        if op.key.byte_length() == 0:
+            raise fault("type", "DEL requires a key")
+        _validate_key(op.key, _key_type(d))
+        var q = String("DELETE FROM ") + _qname(self.pg_schema, pg_name(d.name))
+        q += " WHERE " + quote_ident(d.key) + " = $1"
+        var params = List[DbValue]()
+        params.append(_txt(op.key))
+        if op.expect_rev > 0:
+            q += " AND \"mx_rev\" = $2"
+            params.append(_txt(String(op.expect_rev)))
+        q += " RETURNING \"mx_rev\""
+        var result = self._query(q, params, timeout_ms)
+        _check(result)
+        if len(result.rows) == 0:
+            if op.expect_rev > 0:
+                raise fault("native", "conflict: EXPECT_REV mismatch on delete")
+            return 0
+        return 0
+
     def txn(mut self, req: TxnReq, timeout_ms: Int) raises -> TxnResult:
-        _ = timeout_ms
-        raise fault("state", "transactional document writes are not implemented yet")
+        if req.schema != self.schema.name:
+            raise fault("denied", "schema '" + req.schema + "' is not in this namespace")
+        if len(req.ops) == 0:
+            return TxnResult()
+        var idem = req.idem_key.byte_length() > 0
+        self._begin(timeout_ms)
+        try:
+            if idem:
+                self._lock_txn(req.idem_key, timeout_ms)
+                var prior = self._load_txn(req.idem_key, req.request_hash, timeout_ms)
+                if prior:
+                    self._rollback(timeout_ms)
+                    return prior.take()
+            var out = TxnResult()
+            for i in range(len(req.ops)):
+                ref op = req.ops[i]
+                var d = self._doc(op.doc)
+                if op.kind == DOC_PUT:
+                    out.revs.append(self._write_put(d, op, timeout_ms))
+                elif op.kind == DOC_DEL:
+                    out.revs.append(self._write_del(d, op, timeout_ms))
+                else:
+                    raise fault("type", "unknown txn op '" + op.kind + "'")
+            if idem:
+                self._store_txn(req.idem_key, req.request_hash, out, timeout_ms)
+            self._commit(timeout_ms)
+            return out^
+        except e:
+            self._rollback(timeout_ms)
+            raise e

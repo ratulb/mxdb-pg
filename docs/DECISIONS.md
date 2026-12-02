@@ -52,3 +52,25 @@ Design direction:
 ## Next step
 
 Proceed to the mxcore command/completion adapter. Keep scheduler access behind that boundary and reuse the bounded pool from the adapter only.
+
+# Document store (2026-12-02)
+
+- `src/doc_store.mojo` adds `PostgresDocStore[D]` over the mojobox `DocStore`
+  trait. It binds one resolved namespace (`<service>_<dbschema>`) plus a
+  `Schema`, derives table/key metadata with the same `pg_name`/`quote_ident`
+  rules as `generate_ddl`, and rejects a mismatched dbschema or undeclared
+  document/link with `denied`.
+- Read paths landed: `get` (rev + `mx_body` parsed once), keyset `scan`
+  (`limit+1`, `COLLATE "C"` order inherited from the key column), DB-side
+  cumulative byte cap with `keep`/`size` columns, keys-only mode, and
+  `referrers` over single-link columns or `EXISTS` against `<doc>__<member>` /
+  `<doc>__<list>__<member>` link tables. `next` is omitted when `more=false`;
+  one oversized document faults `limit`.
+- `src/db_faults.mojo` maps `postgres[STATE]: detail` to `native/<subcode>`:
+  `23xxx` -> `integrity`, `08xxx`/`40001`/`40P01`/`57014`/`55P03` ->
+  `transient`, everything else -> `native`. `pg_wire` now preserves SQLSTATE
+  in error text.
+- `txn` is still a fail-closed stub: no writes, idempotency, tombstone, or
+  `mx_txn` yet. `pixi run test-doc-store` covers the read paths with a
+  scripted fake `DBStore`; real-Postgres contract/reference suites remain
+  open until a server is available.

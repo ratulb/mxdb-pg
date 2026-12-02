@@ -225,7 +225,8 @@ def _sanitize(s: String) -> String:
 
 def pg_error_text(body: Span[UInt8, _]) raises -> String:
     var i = 0
-    var message = String("postgres: server error")
+    var detail = String("server error")
+    var state = String()
     while i < len(body):
         var code = body[i]
         i += 1
@@ -234,8 +235,12 @@ def pg_error_text(body: Span[UInt8, _]) raises -> String:
         var value, next_off = _read_cstring(body, i)
         i = next_off
         if code == UInt8(77):
-            message = String("postgres: ") + _sanitize(value)
-    return message^
+            detail = _sanitize(value)
+        elif code == UInt8(67):
+            state = _sanitize(value)
+    if state.byte_length() > 0:
+        return "postgres[" + state + "]: " + detail
+    return "postgres: " + detail
 
 
 def parse_sasl_mechanisms(body: Span[UInt8, _]) raises -> Bool:

@@ -25,7 +25,7 @@
 
 ## Verification
 
-- `pixi run n-all` runs N0–N14: pinned-flare dependency gate, TLS/SSLRequest, TCP timeouts, SCRAM vector, mxcore pump boundary, HTTPS client threads, mTLS reload, testing harness, pure-Mojo SCRAM module, TLS Postgres wire/auth/simple-query slice, typed-table OID decoding, generated schema metadata adaptation, pipelined extended queries with one Sync, bounded connection/session pooling, and prepared-statement caching.
+- `pixi run test-doc-store` runs the fake-`DBStore` document-store contract (get/scan/referrers, keyset/byte-cap/keys-only, SQLSTATE mapping); `txn` is not implemented. `pixi run n-all` runs N0–N14: pinned-flare dependency gate, TLS/SSLRequest, TCP timeouts, SCRAM vector, mxcore pump boundary, HTTPS client threads, mTLS reload, testing harness, pure-Mojo SCRAM module, TLS Postgres wire/auth/simple-query slice, typed-table OID decoding, generated schema metadata adaptation, pipelined extended queries with one Sync, bounded connection/session pooling, and prepared-statement caching.
 - Generated spike certs live in ignored `spikes/certs/` and `spikes/mtls-certs/`.
 - New parser/codec requires a fuzz harness; new test file requires aggregate regeneration in whichever repo owns the Mojo test suite.
 - Do not add dependencies or FFI libraries without user sign-off.

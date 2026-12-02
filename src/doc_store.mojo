@@ -473,16 +473,6 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
     def _commit(mut self, timeout_ms: Int) raises:
         _ = self._query("COMMIT", List[DbValue](), timeout_ms)
 
-    def _txn_row(self, result: DbResult) raises -> (Bool, String, String, String):
-        if len(result.rows) == 0:
-            return (False, String(), String(), String())
-        return (
-            True,
-            _text(result, 0, 0),
-            _text(result, 0, 1),
-            _text(result, 0, 2),
-        )
-
     def _load_txn(
         mut self, idem_key: String, request_hash: String, timeout_ms: Int
     ) raises -> Optional[TxnResult]:

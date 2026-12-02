@@ -517,7 +517,7 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         params.append(_txt(String(days)))
         var result = self._query(
             "DELETE FROM " + _qname(self.pg_schema, "mx_txn")
-            + " WHERE "committed_at" < now() - ($1::text || ' days')::interval RETURNING "id"",
+            + " WHERE \"committed_at\" < now() - ($1::text || ' days')::interval RETURNING \"id\"",
             params,
             timeout_ms,
         )

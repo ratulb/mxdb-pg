@@ -61,6 +61,7 @@ n14 = "mojo -I . spikes/n14_statement_cache.mojo"
 n16 = "mojo -I . spikes/n16_db_store.mojo"
 n17 = "mojo run -I . spikes/n17_durable.mojo"
 test-doc-store = "mojo run -I . tests/doc_store_test.mojo"
+test-doc-store-pg = "mojo run -I . tests/doc_store_pg_test.mojo"
 n123 = { depends-on = ["n1", "n2", "n3"] }
 n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14", "n16", "n17"] }
 

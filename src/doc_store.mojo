@@ -837,3 +837,59 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         except e:
             self._rollback(timeout_ms)
             raise e
+
+    def apply_seed(mut self, name: String, version: Int, doc_schema: String, docs: List[String], timeout_ms: Int) raises -> String:
+        var schema_pg = _qname(self.pg_schema, String("mx_seed"))
+        var seed_table_ddl = (
+            "CREATE TABLE IF NOT EXISTS " + schema_pg +
+            " (\"id\" text COLLATE \"C\" PRIMARY KEY," +
+            " \"name\" text COLLATE \"C\" NOT NULL," +
+            " \"version\" integer NOT NULL," +
+            " \"seq\" integer NOT NULL," +
+            " \"doc_schema\" text COLLATE \"C\" NOT NULL DEFAULT ''," +
+            " \"doc\" text COLLATE \"C\" NOT NULL DEFAULT ''," +
+            " \"doc_key\" text COLLATE \"C\" NOT NULL DEFAULT ''," +
+            " \"digest\" text COLLATE \"C\" NOT NULL," +
+            " \"applied_at\" timestamptz NOT NULL DEFAULT now())"
+        )
+        self._begin(timeout_ms)
+        try:
+            _ = self._query("CREATE SCHEMA IF NOT EXISTS \"" + self.pg_schema + "\"", List[DbValue](), timeout_ms)
+            _ = self._query(seed_table_ddl, List[DbValue](), timeout_ms)
+            var lock_args = List[DbValue](); lock_args.append(_txt(self.pg_schema + ":seed"))
+            _ = self._query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", lock_args, timeout_ms)
+            var seq = 0
+            var d: DocDef = self.schema.docs[0].copy()
+            var found = False
+            for dd in self.schema.docs:
+                if dd.name == doc_schema:
+                    d = dd.copy(); found = True; break
+            if not found: raise fault("schema", "unknown document " + doc_schema)
+            for raw in docs:
+                var canon_doc: String
+                try:
+                    canon_doc = canonical(XMLform.parse(raw))
+                except:
+                    canon_doc = raw.copy()
+                var digest = _fnv1a64_hex(canon_doc)
+                var seed_id = "seed:" + name + ":" + String(version) + ":" + String(seq)
+                var existing_args = List[DbValue](); existing_args.append(_txt(seed_id))
+                var ex = self.db.query("SELECT \"digest\" FROM " + schema_pg + " WHERE \"id\"=$1", existing_args, timeout_ms)
+                if len(ex.rows) > 0:
+                    var old_digest = ex.rows[0][0].text
+                    if old_digest != digest:
+                        raise fault("native", "seed digest mismatch " + seed_id)
+                    seq += 1
+                    continue
+                var op = TxnOp(DOC_PUT, doc_schema, String(""), 0, True, XMLform.parse(raw))
+                _ = self._write_put(d, op, timeout_ms)
+                var ins = List[DbValue]()
+                ins.append(_txt(seed_id)); ins.append(_txt(name)); ins.append(_txt(String(version))); ins.append(_txt(String(seq)))
+                ins.append(_txt(doc_schema)); ins.append(_txt(canon_doc)); ins.append(_txt(String(""))); ins.append(_txt(digest))
+                _ = self._query("INSERT INTO " + schema_pg + " (\"id\",\"name\",\"version\",\"seq\",\"doc_schema\",\"doc\",\"doc_key\",\"digest\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", ins, timeout_ms)
+                seq += 1
+            _ = self._query("COMMIT", List[DbValue](), timeout_ms)
+            return String("applied")
+        except e:
+            self._rollback(timeout_ms)
+            raise e

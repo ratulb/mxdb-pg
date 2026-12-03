@@ -328,11 +328,21 @@ def _schema_to_xml(s: Schema) -> String:
             if m.is_field():
                 out += "<field name=\"" + m.name + "\" type=\"" + m.type + "\""
                 if not m.required: out += " required=\"false\""
+                if m.unique: out += " unique=\"true\""
+                if m.precision > 0: out += " precision=\"" + String(m.precision) + "\""
+                if m.scale > 0: out += " scale=\"" + String(m.scale) + "\""
+                if len(m.enum_values) > 0:
+                    var ev = ""
+                    for i in range(len(m.enum_values)):
+                        if i > 0: ev += ","
+                        ev += m.enum_values[i]
+                    out += " values=\"" + ev + "\""
                 out += "/>"
             else:
                 out += "<ref name=\"" + m.name + "\" to=\"" + m.to + "\""
                 if m.many: out += " many=\"true\""
                 if m.weak: out += " weak=\"true\""
+                if m.on_delete.byte_length() > 0: out += " on-delete=\"" + m.on_delete + "\""
                 out += "/>"
         for l in d.lists:
             out += "<list name=\"" + l.name + "\">"

@@ -125,3 +125,4 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
 - **old-schema recovery:** `mx_meta.schema_xml` (`ALTER TABLE ADD COLUMN` + serialized `Schema` `_schema_to_xml`; match-or-reject); `read_installed_schema`. `migration_plan`/`migrate_db_schema_with_old` old from `mx_meta`.
 
 - **crash `during seed-`COMMIT` replay:** `apply_seed` `MX_CRASH_AFTER_COMMIT_SENT`→RC99; `_recover_ready`; `mx_seed=1`,`item=1`,`mx_txn=0`; re-run noop. **schema roundtrip:** `_schema_to_xml`∘`parse_schema`; `migration_plan(recovered,new).is_empty`; `mx_meta.schema_xml` updated `migrate_db_schema_with_old`. `mxhost --migrate-plan`. 
+- `_schema_to_xml` round-trip preserves `required`,`unique`,`precision`,`scale`,`enum_values`,link `many`/`weak`/`on_delete`.

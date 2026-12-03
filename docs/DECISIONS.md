@@ -1,3 +1,9 @@
+<!-- VISION_ALIGNMENT:BEGIN -->
+## Vision alignment (read first)
+
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` implements generic persistence contracts; `mxpersist`; `mxdb-mongo`.**
+<!-- VISION_ALIGNMENT:END -->
+
 # Networking decisions (2026-11-29)
 
 ## Repo split

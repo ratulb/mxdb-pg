@@ -1,3 +1,9 @@
+<!-- VISION_ALIGNMENT:BEGIN -->
+## Vision alignment (read first)
+
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
+<!-- VISION_ALIGNMENT:END -->
+
 NOTE: historical discussion. Current verified corrections and repo decisions are in `DECISIONS.md`; current spike status is in `NET_SPIKES.md`.
 
 Persistence side of the story is progressing(the schema side). Let's worry about the networking side. 1) We would need net support for db persistence, 2) We would need it for mxcore's remote actor support, 3) We would need it for mxcore to be exposed as networked(http/https/??) service. And we have got - https://github.com/ehsanmok/flare. What do we do? We might repo's full stuff in every case, but cookie cutting things have their own problem!

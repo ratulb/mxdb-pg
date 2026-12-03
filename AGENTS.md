@@ -1,3 +1,9 @@
+<!-- VISION_ALIGNMENT:BEGIN -->
+## Vision alignment (read first)
+
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` Postgres implements `mxpersist.DocStore`/`DBStore`/`DurableStore`; `mx_meta`,`mx_txn`,`mx_log`,`mx_lease`,`mx_seed`,`apply_seed`,`migration`,`readiness`,`src.durable`,`mxhost`,`mxrun`; `mxdb-mongo`; `mojobox` XML/JSON only + `mxpersist`.**
+<!-- VISION_ALIGNMENT:END -->
+
 # AGENTS.md (mxdb-pg)
 
 `mxdb-pg` is the private PostgreSQL driver for `mxcore`. It depends on `https://github.com/ratulb/flare` at a pinned commit/tag; do not vendor flare code into this repo.

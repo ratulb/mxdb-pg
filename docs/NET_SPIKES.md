@@ -1,3 +1,9 @@
+<!-- VISION_ALIGNMENT:BEGIN -->
+## Vision alignment (read first)
+
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
+<!-- VISION_ALIGNMENT:END -->
+
 # Networking spikes
 
 Each spike is one small file that passes or fails. Do them in order. Corrections from the current flare source audit are in [`DECISIONS.md`](DECISIONS.md); the original discussion is in [`NET_DISCUSSION.md`](NET_DISCUSSION.md).

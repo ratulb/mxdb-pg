@@ -1,3 +1,9 @@
+<!-- VISION_ALIGNMENT:BEGIN -->
+## Vision alignment (read first)
+
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
+<!-- VISION_ALIGNMENT:END -->
+
 # Remote actor delivery over HTTP (spec; executable reference: tools/remote_sim.py)
 
 Transport: `POST /v1/actors/{to}/messages`, body = the existing `<message id from to type corr seq>` XML.

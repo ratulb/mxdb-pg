@@ -2,3 +2,4 @@
 /spikes/mtls-certs/
 /.mozz_crashes/
 /fuzz/corpus/
+/build/

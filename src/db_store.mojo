@@ -33,13 +33,16 @@ struct PostgresDB[W: Wire & Deinitable & Movable](DBStore, Movable):
             keep_lease = True
         var pg_result: PgResult
         try:
-            pg_result = self.pool.query_cached(
-                slot, sql, Span[PgValue](pg_params)
-            )
+            if sql == "COMMIT":
+                pg_result = self.pool.query_simple(slot, sql)
+            else:
+                pg_result = self.pool.query_cached(
+                    slot, sql, Span[PgValue](pg_params)
+                )
         except e:
             self.leased = -1
             try:
-                self.pool.release(slot)
+                self.pool.recover_failed(slot)
             except:
                 pass
             raise e

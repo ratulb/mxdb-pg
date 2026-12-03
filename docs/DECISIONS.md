@@ -70,7 +70,28 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   `23xxx` -> `integrity`, `08xxx`/`40001`/`40P01`/`57014`/`55P03` ->
   `transient`, everything else -> `native`. `pg_wire` now preserves SQLSTATE
   in error text.
-- `txn` is still a fail-closed stub: no writes, idempotency, tombstone, or
-  `mx_txn` yet. `pixi run test-doc-store` covers the read paths with a
-  scripted fake `DBStore`; real-Postgres contract/reference suites remain
-  open until a server is available.
+- `txn` is live: one `BEGIN...COMMIT`, per-op writes with `EXPECT_REV` CAS,
+  `pg_advisory_xact_lock` on the idempotency key, `mx_txn` inserted in the
+  same transaction (stored request hash + result), `native`/`conflict` on key
+  reuse with a different hash, replay of the stored result, cancelled
+  tombstone -> `native`/`transient`, `settle_txn` settlement on indeterminate
+  commit, and `prune_mx_txn` retention. `pixi run test-doc-store` covers read
+  paths with a scripted fake `DBStore`; `pixi run test-doc-store-pg` runs the
+  contract on real Postgres.
+- `COMMIT` uses simple query protocol (not prepared statement caching) to
+  avoid `42P05`, and recovers `COMMIT`-time integrity failures so
+  `native`/`integrity` doesn't poison the pool; `pool.recover_failed` resets
+  a failed slot and issues `ROLLBACK`.
+- Outside-check reference/crash-window matrix (mxcore DESIGN 19.14/19.6.1):
+  `tests/doc_store_ref_runner.mojo` + `tests/doc_store_ref_test.py`
+  (`pixi run -e dev test-doc-store-ref-pg`, real Postgres `MX_PG_TEST=1`,
+  throwaway schema; hardcoded-from-DESIGN oracle + raw-SQL outside checks +
+  independent FNV-1a64 request-hash + concurrent two-writer `--race`;
+  `psycopg2-binary` is a pypi `dev` dependency) and
+  `tests/doc_store_crash_pg_test.mojo` + `tests/doc_store_crash_worker.mojo`
+  (`pixi run test-doc-store-crash-pg`; W-commit-before-resume,
+  W-kill-mid-write via subprocess + `MX_CRASH_AFTER_COMMIT_SENT`,
+  W-before-commit via `MX_CRASH_BEFORE_COMMIT_SENT`, tombstone order,
+  W-writer-first/W-tombstone-first, W-settle, W-replay-stable; exactly one
+  write, no silent loss, `native`/`indeterminate` -> `settle_txn`).
+  `build/` output added to `.gitignore`.

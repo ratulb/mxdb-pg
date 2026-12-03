@@ -1,3 +1,6 @@
+from std.os import getenv
+from std.sys import exit
+
 from src.ports import Wire
 from src.statement_cache import MAX_STATEMENTS, StatementCache
 from src.scram import (
@@ -612,12 +615,18 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
     def query_simple(mut self, sql: String) raises -> PgResult:
         var query = _bytes(sql)
         query.append(UInt8(0))
+        if sql == "COMMIT" and getenv("MX_CRASH_BEFORE_COMMIT_SENT", "") == "1":
+            exit(99)
         self._write(UInt8(81), Span[UInt8, _](query))
+        if sql == "COMMIT" and getenv("MX_CRASH_AFTER_COMMIT_SENT", "") == "1":
+            exit(99)
         var result = PgResult()
         var ready = False
         while not ready:
             var msg = self._read_message()
             if msg.tag == UInt8(69):
+                if sql == "COMMIT" or sql == "ROLLBACK" or sql == "BEGIN":
+                    self._recover_ready()
                 raise Error(pg_error_text(Span[UInt8, _](msg.body)))
             if msg.tag == UInt8(84):
                 parse_row_description(

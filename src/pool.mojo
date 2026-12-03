@@ -1,6 +1,7 @@
 from src.ports import Wire
 from src.pg_wire import PgClient, PgResult, PgValue
 from src.session_state import (
+    SESSION_IDLE,
     SESSION_IN_USE,
     TX_IDLE,
     SessionSlotState,
@@ -115,3 +116,12 @@ struct ConnectionPool[W: Wire & Deinitable & Movable](Movable):
                 raise e
         release_slot(state)
         self.slots[index].state = state
+
+    def recover_failed(mut self, index: Int) raises:
+        if index < 0 or index >= len(self.slots):
+            raise Error("pool: invalid slot")
+        try:
+            _ = self.slots[index].client.query_simple("ROLLBACK")
+        except:
+            pass
+        self.slots[index].state = SessionSlotState(SESSION_IDLE, TX_IDLE)

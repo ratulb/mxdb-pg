@@ -27,7 +27,8 @@ def main() raises:
     var pg=args[1]
     var SRC="<schema name=\"shop\" version=\"1\"><document name=\"item\" key=\"id\"><field name=\"id\" type=\"text\"/><field name=\"name\" type=\"text\"/></document></schema>"
     var db=make_db()
-    _=migrate_db_schema(db,"svc",parse_schema(SRC),5000)
+    if getenv("MX_SEED_ONLY","") != "1":
+        _=migrate_db_schema(db,"svc",parse_schema(SRC),5000)
     # hmm pg name
     var store=PostgresDocStore(make_db(),parse_schema(SRC),pg)
     var docs=List[String]();docs.append("<item><id>a</id><name>A</name></item>")

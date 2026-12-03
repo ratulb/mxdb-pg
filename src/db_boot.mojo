@@ -312,8 +312,8 @@ def migrate_db_schema_with_old[D: DBStore & Movable](
                 raise fault("native", "unsupported migration step " + step.kind + " (additive-only; no auto-drop)")
         var upd = List[DbValue]()
         var nddl = generate_ddl(new_schema, pg, service)
-        upd.append(_txt(new_schema.hash)); upd.append(_txt(catalog_text(nddl.columns)))
-        _ = db.query("UPDATE " + meta + " SET \"semantic_hash\"=$1, \"installed_catalog\"=$2 WHERE \"id\"=1", upd, timeout_ms)
+        upd.append(_txt(new_schema.hash)); upd.append(_txt(catalog_text(nddl.columns))); upd.append(_txt(_schema_to_xml(new_schema)))
+        _ = db.query("UPDATE " + meta + " SET \"semantic_hash\"=$1, \"installed_catalog\"=$2, \"schema_xml\"=$3 WHERE \"id\"=1", upd, timeout_ms)
         _commit(db, timeout_ms)
         return plan^
     except e:

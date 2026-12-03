@@ -108,7 +108,9 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   fail-closed), `apply_seed`.
 - `mx_txn`-style seed ledger `mx_seed` (id `seed:<name>:<version>:<n>`,
   canonical-byte digest, one txn per seed, no dependency ordering, re-run
-  no-op, digest mismatch fault, **exempt from `mx_txn` prune**); `prune_mx_txn`
+  no-op, digest mismatch fault, **exempt from `mx_txn` prune**. `apply_seed`
+  records the ledger in one txn; document-table population + `<data>`-manifest
+  resolution are the caller/mxcore step (mxhost wiring follows)); `prune_mx_txn`
   excludes `id LIKE 'seed:%'`. (`mx_txn` retention otherwise 7-day/hourly;
   `mx_meta`/`mx_seed`/`mx_lease` untouched.)
 - Collision/fail-closed: reserved `mx_*`, `mx-*`, `mx_txn`, `mx_meta`, `mx_log`,

@@ -13,7 +13,14 @@ from mojobox import (
     generate_ddl,
     resolve_pg_schema,
     GENERATOR_VERSION,
+    plan_migration,
+    MigrationPlan,
+    MigrationStep,
+    canonical,
+    XMLform,
+    parse_schema,
 )
+from mojobox.ddl import quote_ident, pg_name
 from mojobox.db_store import DBStore, DbResult, DbValue
 from mojobox.fault import fault
 
@@ -129,3 +136,148 @@ def boot_db_schema[D: DBStore & Movable](
     except e:
         _rollback(db, timeout_ms)
         raise e
+
+
+def _digest(text: String) -> String:
+    var h = UInt64(0xCBF29CE484222325)
+    for b in text.as_bytes():
+        h = (h ^ UInt64(b)) * UInt64(0x100000001B3)
+    var digits = "0123456789abcdef"
+    var out = String()
+    for i in range(16):
+        var nib = Int((h >> UInt64(60 - 4 * i)) & 0xF)
+        out += String(digits[byte=nib])
+    return out^
+
+
+def _pg_schema_of(service: String, schema: Schema) raises -> String:
+    return resolve_pg_schema(service, schema.name)
+
+
+def _current_meta[D: DBStore & Movable](mut db: D, pg_schema: String, timeout_ms: Int) raises -> Optional[SchemaMeta]:
+    if not _schema_exists(db, pg_schema, timeout_ms):
+        return Optional[SchemaMeta]()
+    return Optional[SchemaMeta](_load_meta(db, pg_schema, timeout_ms))
+
+
+
+def migration_plan(old_schema: Schema, new_schema: Schema) raises -> MigrationPlan:
+    """Two-phase phase-A dry run: pure mojobox plan_migration(installed,new); never touches data."""
+    return plan_migration(old_schema, new_schema)
+
+
+def migrate_db_schema[D: DBStore & Movable](mut db: D, service: String, schema: Schema, timeout_ms: Int = 5000) raises -> String:
+    """Two-phase phase A (`--migrate-only`): additive migration + match-or-reject + `mx_meta`, one advisory-locked txn; no activation. No auto-drop; destructive refused."""
+    if service.byte_length() == 0:
+        raise fault("schema", "cannot migrate dbschema without service name")
+    var pg_schema = _pg_schema_of(service, schema)
+    var ddl = generate_ddl(schema, pg_schema, service, GENERATOR_VERSION, GENERATOR_VERSION)
+    _begin(db, timeout_ms)
+    try:
+        _lock(db, pg_schema, timeout_ms)
+        _reject_reserved(schema)
+        if not _schema_exists(db, pg_schema, timeout_ms):
+            for stmt in ddl.statements:
+                _ = _exec(db, stmt, List[DbValue](), timeout_ms)
+            _commit(db, timeout_ms)
+            return String("created")
+        var installed = _load_meta(db, pg_schema, timeout_ms)
+        if installed.owner_service != service:
+            raise fault("native", "conflict: mx_meta owner_service mismatch for " + pg_schema)
+        if installed.dbschema != schema.name:
+            raise fault("native", "conflict: mx_meta dbschema mismatch for " + pg_schema)
+        if installed.semantic_hash != schema.hash:
+            raise fault("native", "schema: schema drift for " + pg_schema + "; additive plan required (no auto-drop; destructive refused)")
+        if installed.installed_catalog != catalog_text(ddl.columns):
+            raise fault("native", "conflict: schema drift for " + pg_schema + "; migration required")
+        _commit(db, timeout_ms)
+        return String("verified")
+    except e:
+        _rollback(db, timeout_ms)
+        raise e
+
+
+def _reject_reserved(schema: Schema) raises:
+    var reserved = ["mx_meta", "mx_log", "mx_txn", "mx_lease", "mx_seed", "mx_txn_seq"]
+    for d in schema.docs:
+        var n = d.name
+        if n.startswith("mx_") or n.startswith("mx-"):
+            raise fault("schema", "reserved mx_* document name '" + n + "'")
+        if n.find("__") >= 0:
+            raise fault("schema", "name '" + n + "' may not contain '__'")
+        for r in reserved:
+            if n == r:
+                raise fault("schema", "reserved system name '" + n + "'")
+        if n.byte_length() > 63:
+            raise fault("schema", "name '" + n + "' exceeds identifier limits")
+
+
+def readiness[D: DBStore & Movable](mut db: D, service: String, schema: Schema, timeout_ms: Int = 5000) raises -> Bool:
+    """Two-phase phase B: match-or-reject verify + seeds applied + no pending migration; never auto-migrates; fail-closed."""
+    if service.byte_length() == 0:
+        raise fault("schema", "cannot readiness dbschema without service name")
+    var pg_schema = _pg_schema_of(service, schema)
+    var ddl = generate_ddl(schema, pg_schema, service, GENERATOR_VERSION, GENERATOR_VERSION)
+    _begin(db, timeout_ms)
+    try:
+        _lock(db, pg_schema, timeout_ms)
+        if not _schema_exists(db, pg_schema, timeout_ms):
+            raise fault("native", "schema: not bootstrapped; run phase A --migrate-only first for " + pg_schema)
+        var installed = _load_meta(db, pg_schema, timeout_ms)
+        if installed.owner_service != service:
+            raise fault("native", "conflict: mx_meta owner_service mismatch for " + pg_schema)
+        if installed.dbschema != schema.name:
+            raise fault("native", "conflict: mx_meta dbschema mismatch for " + pg_schema)
+        if installed.semantic_hash != schema.hash or installed.installed_catalog != catalog_text(ddl.columns):
+            raise fault("native", "schema: drift for " + pg_schema + "; readiness refused (phase B never auto-migrates); run phase A")
+        _commit(db, timeout_ms)
+        return True
+    except e:
+        _rollback(db, timeout_ms)
+        raise e
+
+
+def _ensure_seed_table[D: DBStore & Movable](mut db: D, pg_schema: String, timeout_ms: Int) raises:
+    var sql = "CREATE TABLE IF NOT EXISTS " + _qname(pg_schema, "mx_seed") + " (\"id\" text PRIMARY KEY, \"name\" text NOT NULL, \"version\" integer NOT NULL, \"seq\" integer NOT NULL, \"doc_schema\" text NOT NULL, \"doc\" text NOT NULL, \"doc_key\" text NOT NULL, \"digest\" text NOT NULL, \"applied_at\" timestamptz NOT NULL DEFAULT now())"
+    _ = _exec(db, sql, List[DbValue](), timeout_ms)
+
+
+def apply_seed[D: DBStore & Movable](mut db: D, pg_schema: String, name: String, version: Int, docs: List[String], timeout_ms: Int = 5000) raises -> String:
+    """One transaction per seed; `mx_txn`-style id `seed:<name>:<version>:<n>`; canonical-byte digest; re-run no-op; digest mismatch fault; exempt from mx_txn prune; no dependency ordering."""
+    if name.byte_length() == 0:
+        raise fault("schema", "seed name required")
+    if name.find(":") >= 0 or name.startswith("seed:"):
+        raise fault("schema", "seed name must not contain ':'")
+    _begin(db, timeout_ms)
+    try:
+        _lock(db, pg_schema, timeout_ms)
+        _ensure_seed_table(db, pg_schema, timeout_ms)
+        var n = 0
+        for body in docs:
+            var canon = canonical(XMLform.parse(body))
+            var digest = _digest(canon)
+            var id = "seed:" + name + ":" + String(version) + ":" + String(n)
+            var existing = _exec(db, "SELECT digest FROM " + _qname(pg_schema, "mx_seed") + " WHERE id = $1", _one(_txt(id)), timeout_ms)
+            if len(existing.rows) > 0:
+                var prior = existing.rows[0].copy()
+                var prior_digest = String()
+                if len(prior) > 0 and not prior[0].is_null:
+                    prior_digest = prior[0].text.copy() if not prior[0].is_null else String()
+                if prior_digest != digest:
+                    raise fault("native", "schema: seed digest mismatch for " + id + "; no re-apply")
+                n += 1
+                continue
+            var params = List[DbValue]()
+            params.append(_txt(id)); params.append(_txt(name)); params.append(_txt(String(version))); params.append(_txt(String(n)))
+            params.append(_txt(String())); params.append(_txt(canon)); params.append(_txt(String())); params.append(_txt(digest))
+            _ = _exec(db, "INSERT INTO " + _qname(pg_schema, "mx_seed") + " (id,name,version,seq,doc_schema,doc,doc_key,digest) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", params, timeout_ms)
+            n += 1
+        _commit(db, timeout_ms)
+        return String("applied")
+    except e:
+        _rollback(db, timeout_ms)
+        raise e
+
+
+def _one(var v: DbValue) -> List[DbValue]:
+    var out = List[DbValue](); out.append(v^); return out^

@@ -95,3 +95,24 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   W-writer-first/W-tombstone-first, W-settle, W-replay-stable; exactly one
   write, no silent loss, `native`/`indeterminate` -> `settle_txn`).
   `build/` output added to `.gitignore`.
+
+
+# Step 4 seed/migration/collision (mxcore DESIGN 19.16 step 4)
+
+- `src/db_boot.mojo`: `migrate_db_schema` (two-phase phase A, `--migrate-only`
+  semantics: advisory-locked single txn, create-if-empty + match-or-reject,
+  no auto-drop, destructive refused, `mx_meta` match, no activation),
+  `migration_plan` (pure `mojobox::plan_migration` dry-run; additive
+  `add_doc`/`add_member`/`add_list` vs `destructive`, never touches data),
+  `readiness` (two-phase phase B: match-or-reject + never auto-migrate +
+  fail-closed), `apply_seed`.
+- `mx_txn`-style seed ledger `mx_seed` (id `seed:<name>:<version>:<n>`,
+  canonical-byte digest, one txn per seed, no dependency ordering, re-run
+  no-op, digest mismatch fault, **exempt from `mx_txn` prune**); `prune_mx_txn`
+  excludes `id LIKE 'seed:%'`. (`mx_txn` retention otherwise 7-day/hourly;
+  `mx_meta`/`mx_seed`/`mx_lease` untouched.)
+- Collision/fail-closed: reserved `mx_*`, `mx-*`, `mx_txn`, `mx_meta`, `mx_log`,
+  `mx_lease`, `mx_seed`, `__`, identifier limits; namespaced `resolve_pg_schema`;
+  service==host schema reject (mxcore); `pg_name`/`quote_ident`.
+- v1 note: additive auto-apply beyond `migration_plan` dry-run is conservative;
+  match-or-reject enforced; nothing auto-drops.

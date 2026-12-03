@@ -122,6 +122,8 @@ def boot_db_schema[D: DBStore & Movable](
         if not _schema_exists(db, pg_schema, timeout_ms):
             for stmt in ddl.statements:
                 _ = _exec(db, stmt, List[DbValue](), timeout_ms)
+            _ = _exec(db, "ALTER TABLE " + _qname(pg_schema, String("mx_meta")) + " ADD COLUMN IF NOT EXISTS \"schema_xml\" text NOT NULL DEFAULT ''", List[DbValue](), timeout_ms)
+            _ = _exec(db, "UPDATE " + _qname(pg_schema, String("mx_meta")) + " SET \"schema_xml\"=$1 WHERE \"id\"=1", _one(_txt(_schema_to_xml(schema))), timeout_ms)
             _commit(db, timeout_ms)
             return String("created")
         var installed = _load_meta(db, pg_schema, timeout_ms)
@@ -179,6 +181,8 @@ def migrate_db_schema[D: DBStore & Movable](mut db: D, service: String, schema: 
         if not _schema_exists(db, pg_schema, timeout_ms):
             for stmt in ddl.statements:
                 _ = _exec(db, stmt, List[DbValue](), timeout_ms)
+            _ = _exec(db, "ALTER TABLE " + _qname(pg_schema, String("mx_meta")) + " ADD COLUMN IF NOT EXISTS \"schema_xml\" text NOT NULL DEFAULT ''", List[DbValue](), timeout_ms)
+            _ = _exec(db, "UPDATE " + _qname(pg_schema, String("mx_meta")) + " SET \"schema_xml\"=$1 WHERE \"id\"=1", _one(_txt(_schema_to_xml(schema))), timeout_ms)
             _commit(db, timeout_ms)
             return String("created")
         var installed = _load_meta(db, pg_schema, timeout_ms)
@@ -315,3 +319,34 @@ def migrate_db_schema_with_old[D: DBStore & Movable](
     except e:
         _rollback(db, timeout_ms)
         raise e
+
+def _schema_to_xml(s: Schema) -> String:
+    var out = "<schema name=\"" + s.name + "\" version=\"" + String(s.version) + "\">"
+    for d in s.docs:
+        out += "<document name=\"" + d.name + "\" key=\"" + d.key + "\">"
+        for m in d.members:
+            if m.is_field():
+                out += "<field name=\"" + m.name + "\" type=\"" + m.type + "\""
+                if not m.required: out += " required=\"false\""
+                out += "/>"
+            else:
+                out += "<ref name=\"" + m.name + "\" to=\"" + m.to + "\""
+                if m.many: out += " many=\"true\""
+                if m.weak: out += " weak=\"true\""
+                out += "/>"
+        for l in d.lists:
+            out += "<list name=\"" + l.name + "\">"
+            for m in l.members:
+                if m.is_field(): out += "<field name=\"" + m.name + "\" type=\"" + m.type + "\"/>"
+                else: out += "<ref name=\"" + m.name + "\" to=\"" + m.to + "\"/>"
+            out += "</list>"
+        out += "</document>"
+    out += "</schema>"
+    return out
+
+def read_installed_schema[D: DBStore & Movable](mut db: D, service: String, schema_name: String, timeout_ms: Int) raises -> Schema:
+    var pg = resolve_pg_schema(service, schema_name)
+    var meta = _qname(pg, String("mx_meta"))
+    var r = db.query("SELECT \"schema_xml\" FROM " + meta + " WHERE \"id\"=1", List[DbValue](), timeout_ms)
+    if len(r.rows) == 0 or r.rows[0][0].text.byte_length() == 0: raise fault("native", "no schema_xml in mx_meta; re-run phase A")
+    return parse_schema(r.rows[0][0].text.copy())

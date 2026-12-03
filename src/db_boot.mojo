@@ -281,3 +281,37 @@ def apply_seed[D: DBStore & Movable](mut db: D, pg_schema: String, name: String,
 
 def _one(var v: DbValue) -> List[DbValue]:
     var out = List[DbValue](); out.append(v^); return out^
+
+def migrate_db_schema_with_old[D: DBStore & Movable](
+    mut db: D, service: String, var old_schema: Schema, var new_schema: Schema, timeout_ms: Int
+) raises -> MigrationPlan:
+    var pg = resolve_pg_schema(service, new_schema.name)
+    var meta = _qname(pg, String("mx_meta"))
+    var plan = plan_migration(old_schema, new_schema)
+    _begin(db, timeout_ms)
+    try:
+        _lock(db, pg, timeout_ms)
+        _reject_reserved(new_schema)
+        if not _schema_exists(db, pg, timeout_ms):
+            raise fault("native", "schema " + pg + " does not exist; phase A create first")
+        if plan.destructive:
+            raise fault("native", "destructive migration refused (no auto-drop)")
+        for step in plan.steps:
+            if step.kind == "add_member":
+                var col = pg_name(step.member)
+                _ = db.query("ALTER TABLE " + _qname(pg, pg_name(step.doc)) + " ADD COLUMN IF NOT EXISTS \"" + col + "\" text COLLATE \"C\"", List[DbValue](), timeout_ms)
+            elif step.kind == "add_doc":
+                _ = db.query("CREATE TABLE IF NOT EXISTS " + _qname(pg, pg_name(step.doc)) + " (\"key\" text COLLATE \"C\" PRIMARY KEY, \"mx_rev\" bigint NOT NULL DEFAULT 1, \"body\" text COLLATE \"C\" NOT NULL)", List[DbValue](), timeout_ms)
+            elif step.kind == "add_list":
+                _ = db.query("CREATE TABLE IF NOT EXISTS " + _qname(pg, pg_name(step.doc + "_" + step.member)) + " (\"doc_key\" text COLLATE \"C\" NOT NULL, \"value\" text COLLATE \"C\", PRIMARY KEY (\"doc_key\"))", List[DbValue](), timeout_ms)
+            else:
+                raise fault("native", "unsupported migration step " + step.kind + " (additive-only; no auto-drop)")
+        var upd = List[DbValue]()
+        var nddl = generate_ddl(new_schema, pg, service)
+        upd.append(_txt(new_schema.hash)); upd.append(_txt(catalog_text(nddl.columns)))
+        _ = db.query("UPDATE " + meta + " SET \"semantic_hash\"=$1, \"installed_catalog\"=$2 WHERE \"id\"=1", upd, timeout_ms)
+        _commit(db, timeout_ms)
+        return plan^
+    except e:
+        _rollback(db, timeout_ms)
+        raise e

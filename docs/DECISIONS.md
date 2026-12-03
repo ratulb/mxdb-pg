@@ -117,3 +117,5 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   service==host schema reject (mxcore); `pg_name`/`quote_ident`.
 - v1 note: additive auto-apply beyond `migration_plan` dry-run is conservative;
   match-or-reject enforced; nothing auto-drops.
+
+- **Additive auto-apply (step 4 #4):** `migrate_db_schema_with_old` `plan_migration(old,new)`; reject `destructive`; `add_member` `ALTER TABLE ADD COLUMN IF NOT EXISTS ... COLLATE C`; `add_doc`/`add_list` `CREATE TABLE IF NOT EXISTS`; `mx_meta` `semantic_hash`+`installed_catalog` update same txn; no-auto-drop; existing rows null. (`--migrate-plan` CLI + old-schema recovery from `mx_meta` remain; `migration_plan` pure.)

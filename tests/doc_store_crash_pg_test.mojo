@@ -3,8 +3,8 @@ from std.os import getenv
 from std.subprocess import run
 
 from src.ddl import generate_ddl
-from mojobox.doc_store import DOC_PUT, TxnOp, TxnReq, TxnResult
-from mojobox.db_store import DbValue
+from mxpersist.doc_store import DOC_PUT, TxnOp, TxnReq, TxnResult
+from mxpersist.db_store import DbValue
 from mxpersist.fault import fault_code
 
 from src.db_store import PostgresDB
@@ -13,7 +13,7 @@ from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
-from mojobox import XMLform
+from mxtree import XMLform
 from mxpersist import parse_schema, Schema
 comptime SCHEMA_SRC = "<schema name=\"shop\" version=\"1\"><document name=\"customer\" key=\"id\"><field name=\"id\" type=\"int\"/><field name=\"name\" type=\"text\"/></document></schema>"
 comptime CRASH_HASH = "crash-hash"

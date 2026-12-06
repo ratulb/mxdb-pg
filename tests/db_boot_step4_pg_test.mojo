@@ -1,7 +1,7 @@
 from std.collections import List
 from std.os import getenv
 
-from mojobox.db_store import DbValue
+from mxpersist.db_store import DbValue
 
 from src.db_boot import migrate_db_schema, readiness, migration_plan, apply_seed, _reject_reserved
 from src.db_store import PostgresDB

@@ -1,6 +1,6 @@
 from std.collections import List
 from src.ddl import generate_ddl, resolve_pg_schema
-from mojobox.db_store import DBStore, DbResult, DbValue
+from mxpersist.db_store import DBStore, DbResult, DbValue
 from src.db_boot import boot_db_schema
 
 from mxpersist import parse_schema, catalog_text, GENERATOR_VERSION

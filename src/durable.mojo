@@ -1,4 +1,4 @@
-from mojobox.db_store import DBStore, DbResult, DbValue
+from mxpersist.db_store import DBStore, DbResult, DbValue
 
 comptime MX_DURABLE_SCHEMA_VERSION = 1
 comptime MX_DB_TIMEOUT_MS = 5000

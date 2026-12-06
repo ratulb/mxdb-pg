@@ -3,10 +3,8 @@ from std.os import getenv
 from std.sys import argv
 
 from src.ddl import generate_ddl
-from mojobox.db_store import DbValue
-from mojobox.doc_store import (
-from mojobox import XMLform
-from mxpersist import Schema, parse_schema
+from mxpersist.db_store import DbValue
+from mxpersist.doc_store import (
     DOC_PUT,
     GetReq,
     RefReq,
@@ -16,6 +14,8 @@ from mxpersist import Schema, parse_schema
     TxnReq,
     TxnResult,
 )
+from mxtree import XMLform
+from mxpersist import Schema, parse_schema
 
 from src.db_store import PostgresDB
 from src.doc_store import PostgresDocStore

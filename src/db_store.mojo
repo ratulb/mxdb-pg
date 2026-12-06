@@ -1,4 +1,4 @@
-from mojobox.db_store import DBStore, DbResult, DbValue
+from mxpersist.db_store import DBStore, DbResult, DbValue
 
 from src.pool import ConnectionPool
 from src.ports import Wire

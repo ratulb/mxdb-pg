@@ -2,8 +2,8 @@ from std.collections import List
 from std.os import getenv
 
 from src.ddl import generate_ddl
-from mojobox.doc_store import GetReq, ScanReq, RefReq, TxnReq, TxnOp, DOC_PUT, DOC_DEL
-from mojobox.db_store import DbValue
+from mxpersist.doc_store import GetReq, ScanReq, RefReq, TxnReq, TxnOp, DOC_PUT, DOC_DEL
+from mxpersist.db_store import DbValue
 from mxpersist.fault import fault_code
 
 from src.db_store import PostgresDB
@@ -13,7 +13,7 @@ from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
 
-from mojobox import XMLform
+from mxtree import XMLform
 from mxpersist import parse_schema, Schema
 struct Tally(Movable):
     var passed: Int

@@ -1,4 +1,4 @@
-from mojobox.db_store_contract import run_db_contract
+from mxpersist.db_store_contract import run_db_contract
 
 from src.ports import Wire
 from src.pg_wire import PgClient, PgConfig

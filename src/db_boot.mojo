@@ -6,7 +6,7 @@ No auto-drop. No destructive migration.
 
 from std.collections import List
 
-from mojobox import canonical, XMLform
+from mxtree import canonical, XMLform
 from mxpersist import (
     GENERATOR_VERSION,
     MigrationPlan,
@@ -18,7 +18,7 @@ from mxpersist import (
     plan_migration,
 )
 from .ddl import generate_ddl, pg_name, quote_ident, resolve_pg_schema
-from mojobox.db_store import DBStore, DbResult, DbValue
+from mxpersist.db_store import DBStore, DbResult, DbValue
 from mxpersist.fault import fault
 
 
@@ -161,7 +161,7 @@ def _current_meta[D: DBStore & Movable](mut db: D, pg_schema: String, timeout_ms
 
 
 def migration_plan(old_schema: Schema, new_schema: Schema) raises -> MigrationPlan:
-    """Two-phase phase-A dry run: pure mojobox plan_migration(installed,new); never touches data."""
+    """Two-phase phase-A dry run: pure mxpersist plan_migration(installed,new); never touches data."""
     return plan_migration(old_schema, new_schema)
 
 

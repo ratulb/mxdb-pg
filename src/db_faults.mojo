@@ -5,7 +5,7 @@ decision in one place so the document layer, durable helpers and a future
 worker all agree on `native/<subcode>`.
 """
 
-from mojobox.fault import fault
+from mxpersist.fault import fault
 
 
 def sqlstate_of(text: String) -> String:

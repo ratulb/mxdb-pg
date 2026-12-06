@@ -1,7 +1,7 @@
 from std.collections import Dict
 from std.testing import assert_equal, assert_true
 
-from mojobox.db_store import DBStore, DbResult, DbValue
+from mxpersist.db_store import DBStore, DbResult, DbValue
 
 from src.durable import (
     check_durable_schema,

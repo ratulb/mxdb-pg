@@ -9,15 +9,15 @@ body, and uses `mx_txn` for idempotent replay when `idem_key` is present.
 
 from std.collections import Dict, List
 
-from mojobox import XMLform, canonical
+from mxtree import XMLform, canonical
 from mxpersist import Schema, DocDef, Member, validate_instance
 from mxpersist.instance import Validated
-from mojobox.xmlform import Limits, data_limits
+from mxtree.xmlform import Limits, data_limits
 from mxpersist.fault import fault, fault_code
 from .ddl import pg_name, quote_ident
-from mojobox.db_store import DBStore, DbResult, DbValue, DbError
+from mxpersist.db_store import DBStore, DbResult, DbValue, DbError
 from src.db_faults import map_pg_error, sqlstate_of, subcode_of
-from mojobox.doc_store import (
+from mxpersist.doc_store import (
     DOC_DEL,
     DOC_PUT,
     DocStore,

@@ -2,7 +2,7 @@ from std.collections import List
 from std.os import getenv
 
 from src.ddl import generate_ddl
-from mojobox.db_store import DbValue
+from mxpersist.db_store import DbValue
 from mxpersist.fault import fault_code
 
 from src.db_boot import boot_db_schema

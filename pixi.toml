@@ -68,6 +68,7 @@ n16 = "mojo -I . spikes/n16_db_store.mojo"
 n17 = "mojo run -I . spikes/n17_durable.mojo"
 test-doc-store = "mojo run -I . tests/doc_store_test.mojo"
 test-doc-store-pg = "mojo run -I . tests/doc_store_pg_test.mojo"
+test-lease-pg = "mojo run -I . tests/lease_pg_test.mojo"
 test-doc-store-crash-pg = "mojo run -I . tests/doc_store_crash_pg_test.mojo"
 build-doc-store-ref-runner = "mkdir -p build && mojo build -I . tests/doc_store_ref_runner.mojo -o build/doc_store_ref_runner"
 n123 = { depends-on = ["n1", "n2", "n3"] }

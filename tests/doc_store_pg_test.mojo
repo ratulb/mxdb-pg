@@ -1,7 +1,7 @@
 from std.collections import List
 from std.os import getenv
 
-from mojobox import XMLform, parse_schema, generate_ddl, Schema
+from src.ddl import generate_ddl
 from mojobox.doc_store import GetReq, ScanReq, RefReq, TxnReq, TxnOp, DOC_PUT, DOC_DEL
 from mojobox.db_store import DbValue
 from mojobox.fault import fault_code
@@ -13,6 +13,7 @@ from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
 
+from mojobox import XMLform, parse_schema, Schema
 struct Tally(Movable):
     var passed: Int
     var failed: Int

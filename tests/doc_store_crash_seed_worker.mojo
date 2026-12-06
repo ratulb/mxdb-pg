@@ -1,7 +1,6 @@
 from std.collections import List
 from std.os import getenv
 from std.sys import argv, exit
-from mojobox import parse_schema
 from mojobox.db_store import DbValue
 from src.db_store import PostgresDB
 from src.doc_store import PostgresDocStore
@@ -10,6 +9,7 @@ from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
+from mojobox import parse_schema
 def _env_int(n: String, d: String) raises -> Int:
     var v=getenv(n,d);var k=0;var s=False
     for c in v.codepoint_slices():

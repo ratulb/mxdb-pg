@@ -10,8 +10,6 @@ from mojobox import (
     Schema,
     SchemaMeta,
     catalog_text,
-    generate_ddl,
-    resolve_pg_schema,
     GENERATOR_VERSION,
     plan_migration,
     MigrationPlan,
@@ -20,7 +18,7 @@ from mojobox import (
     XMLform,
     parse_schema,
 )
-from mojobox.ddl import quote_ident, pg_name
+from .ddl import generate_ddl, pg_name, quote_ident, resolve_pg_schema
 from mojobox.db_store import DBStore, DbResult, DbValue
 from mojobox.fault import fault
 

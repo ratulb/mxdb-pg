@@ -2,7 +2,6 @@ from std.collections import List
 from std.os import getenv
 from std.sys import argv, exit
 
-from mojobox import XMLform, parse_schema
 from mojobox.doc_store import DOC_PUT, TxnOp, TxnReq
 
 from src.db_store import PostgresDB
@@ -12,6 +11,7 @@ from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
 
+from mojobox import XMLform, parse_schema
 def _env_int(name: String, default: String) raises -> Int:
     var text = getenv(name, default)
     var value = 0

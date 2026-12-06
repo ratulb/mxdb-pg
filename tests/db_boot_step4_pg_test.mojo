@@ -1,7 +1,6 @@
 from std.collections import List
 from std.os import getenv
 
-from mojobox import parse_schema
 from mojobox.db_store import DbValue
 
 from src.db_boot import migrate_db_schema, readiness, migration_plan, apply_seed, _reject_reserved
@@ -11,6 +10,7 @@ from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
+from mojobox import parse_schema
 struct Tally(Movable):
     var passed: Int
     var failed: Int

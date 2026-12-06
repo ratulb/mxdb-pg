@@ -2,9 +2,10 @@ from std.collections import List
 from std.os import getenv
 from std.sys import argv
 
-from mojobox import Schema, XMLform, parse_schema, generate_ddl
+from src.ddl import generate_ddl
 from mojobox.db_store import DbValue
 from mojobox.doc_store import (
+from mojobox import XMLform, Schema, parse_schema
     DOC_PUT,
     GetReq,
     RefReq,

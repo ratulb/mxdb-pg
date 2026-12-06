@@ -13,7 +13,7 @@ from mojobox import XMLform, Schema, DocDef, Member, validate_instance, canonica
 from mojobox.instance import Validated
 from mojobox.xmlform import Limits, data_limits
 from mojobox.fault import fault, fault_code
-from mojobox.ddl import pg_name, quote_ident
+from .ddl import pg_name, quote_ident
 from mojobox.db_store import DBStore, DbResult, DbValue, DbError
 from src.db_faults import map_pg_error, sqlstate_of, subcode_of
 from mojobox.doc_store import (

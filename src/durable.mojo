@@ -124,6 +124,15 @@ def durable_ddl() -> List[String]:
             "key TEXT PRIMARY KEY, count BIGINT NOT NULL, updated_ms BIGINT NOT NULL)"
         )
     )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_lease ("
+            "instance TEXT PRIMARY KEY, node TEXT NOT NULL, service TEXT NOT NULL, "
+            "base_url TEXT NOT NULL, status TEXT NOT NULL, "
+            "lease_until_ms BIGINT NOT NULL, epoch BIGINT NOT NULL, "
+            "updated_ms BIGINT NOT NULL)"
+        )
+    )
     return out^
 
 

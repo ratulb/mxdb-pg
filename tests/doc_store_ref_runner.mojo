@@ -5,7 +5,8 @@ from std.sys import argv
 from src.ddl import generate_ddl
 from mojobox.db_store import DbValue
 from mojobox.doc_store import (
-from mojobox import XMLform, Schema, parse_schema
+from mojobox import XMLform
+from mxpersist import Schema, parse_schema
     DOC_PUT,
     GetReq,
     RefReq,

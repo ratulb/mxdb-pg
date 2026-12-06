@@ -1,13 +1,14 @@
 from std.collections import List
 
-from mojobox.fault import fault_code
+from mxpersist.fault import fault_code
 from mojobox.db_store import DBStore, DbResult, DbValue
 from mojobox.doc_store import GetReq, ScanReq, RefReq, TxnReq, TxnOp, DOC_PUT
 from src.doc_store import PostgresDocStore
 from src.db_faults import sqlstate_of, subcode_of, map_pg_error
 
 
-from mojobox import XMLform, parse_schema, Schema
+from mojobox import XMLform
+from mxpersist import parse_schema, Schema
 struct Tally(Movable):
     var passed: Int
     var failed: Int

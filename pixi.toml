@@ -15,7 +15,8 @@ backend = { name = "pixi-build-mojo", version = "*" }
 [package.build-dependencies]
 mojo-compiler = ">=1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "96fd7dc46ac426dda5f3e0784f2cf9f2275b69ed" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "85b28291a7cb2d92ca349750ca10423dbe0e933e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "26f51f1f65635239e1c7079c997fdf6267c90dbf" }
 
 [package.build.config.pkg]
 name = "src"
@@ -23,12 +24,14 @@ path = "src"
 
 [package.run-dependencies]
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "96fd7dc46ac426dda5f3e0784f2cf9f2275b69ed" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "85b28291a7cb2d92ca349750ca10423dbe0e933e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "26f51f1f65635239e1c7079c997fdf6267c90dbf" }
 
 [dependencies]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mojobox = { git = "https://github.com/ratulb/mojobox", rev = "96fd7dc46ac426dda5f3e0784f2cf9f2275b69ed" }
+mojobox = { git = "https://github.com/ratulb/mojobox", rev = "85b28291a7cb2d92ca349750ca10423dbe0e933e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "26f51f1f65635239e1c7079c997fdf6267c90dbf" }
 
 [feature.dev.pypi-dependencies]
 psycopg2-binary = ">=2.9,<3"

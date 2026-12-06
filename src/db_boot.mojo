@@ -6,21 +6,20 @@ No auto-drop. No destructive migration.
 
 from std.collections import List
 
-from mojobox import (
+from mojobox import canonical, XMLform
+from mxpersist import (
+    GENERATOR_VERSION,
+    MigrationPlan,
+    MigrationStep,
     Schema,
     SchemaMeta,
     catalog_text,
-    GENERATOR_VERSION,
-    plan_migration,
-    MigrationPlan,
-    MigrationStep,
-    canonical,
-    XMLform,
     parse_schema,
+    plan_migration,
 )
 from .ddl import generate_ddl, pg_name, quote_ident, resolve_pg_schema
 from mojobox.db_store import DBStore, DbResult, DbValue
-from mojobox.fault import fault
+from mxpersist.fault import fault
 
 
 def _txt(value: String) -> DbValue:

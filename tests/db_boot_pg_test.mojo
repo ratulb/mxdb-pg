@@ -3,7 +3,7 @@ from std.os import getenv
 
 from src.ddl import generate_ddl
 from mojobox.db_store import DbValue
-from mojobox.fault import fault_code
+from mxpersist.fault import fault_code
 
 from src.db_boot import boot_db_schema
 from src.db_store import PostgresDB
@@ -12,7 +12,7 @@ from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
 
-from mojobox import parse_schema
+from mxpersist import parse_schema
 struct Tally(Movable):
     var passed: Int
     var failed: Int

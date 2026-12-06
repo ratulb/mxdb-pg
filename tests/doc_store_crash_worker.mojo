@@ -11,7 +11,8 @@ from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
 
-from mojobox import XMLform, parse_schema
+from mojobox import XMLform
+from mxpersist import parse_schema
 def _env_int(name: String, default: String) raises -> Int:
     var text = getenv(name, default)
     var value = 0

@@ -3,7 +3,7 @@ from src.ddl import generate_ddl, resolve_pg_schema
 from mojobox.db_store import DBStore, DbResult, DbValue
 from src.db_boot import boot_db_schema
 
-from mojobox import parse_schema, catalog_text, GENERATOR_VERSION
+from mxpersist import parse_schema, catalog_text, GENERATOR_VERSION
 struct Tally(Movable):
     var passed: Int
     var failed: Int

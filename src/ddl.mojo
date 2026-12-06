@@ -31,10 +31,10 @@ When `pg_schema` is non-empty every table, FK target and index target is
 qualified and the script starts with `CREATE SCHEMA IF NOT EXISTS`. Pass the
 resolved name from `resolve_pg_schema`; never the bare `<dbschema name>`.
 """
-from mojobox import Schema, DocDef, Member, ListDef
-from mojobox.schema import _fnv1a64_hex
-from mojobox.fault import fault
-from mojobox import SchemaMeta, GENERATOR_VERSION, catalog_text
+from mxpersist import Schema, DocDef, Member, ListDef
+from mxpersist.schema import _fnv1a64_hex
+from mxpersist.fault import fault
+from mxpersist import SchemaMeta, GENERATOR_VERSION, catalog_text
 
 comptime PG_IDENT_MAX = 63
 

@@ -9,7 +9,7 @@ from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
-from mojobox import parse_schema
+from mxpersist import parse_schema
 def _env_int(n: String, d: String) raises -> Int:
     var v=getenv(n,d);var k=0;var s=False
     for c in v.codepoint_slices():

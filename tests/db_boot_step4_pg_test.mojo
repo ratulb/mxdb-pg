@@ -10,7 +10,7 @@ from src.net_flare import FlareWire
 from src.pg_wire import PgClient, PgConfig
 from src.pool import ConnectionPool
 
-from mojobox import parse_schema
+from mxpersist import parse_schema
 struct Tally(Movable):
     var passed: Int
     var failed: Int

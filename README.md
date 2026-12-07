@@ -1,14 +1,13 @@
 # mxdb-pg
 
-PostgreSQL driver for mxcore: wire protocol, SCRAM authentication, typed
-result decoding, bounded pooling, prepared statements, the DB / document /
-durable / lease stores, DDL generation, schema boot and migration, and the
-`struct-ddl` CLI.
+PostgreSQL driver for the mx persistence layer: wire protocol, SCRAM
+authentication, typed result decoding, bounded pooling, prepared statements,
+the DB / document / durable / lease stores, DDL generation, schema boot and
+migration, and the `struct-ddl` CLI.
 
-It is a private repository while it evolves, consumed by [`mxcore`](https://github.com/ratulb/mxcore)
-as a pinned pixi dependency. The canonical family vision is `mxcore/docs/VISION.md`;
-this repo must stay standalone, composable, performant, safe, fault-tolerant
-and reproducible.
+It is a private repository while it evolves, consumed as a pinned pixi
+dependency. This repo must stay standalone, composable, performant, safe,
+fault-tolerant and reproducible.
 
 ## Contents
 
@@ -27,10 +26,8 @@ and reproducible.
 
 `mxdb-pg` is the PostgreSQL implementation of the persistence contracts in
 [`mxpersist`](https://github.com/ratulb/mxpersist): `DBStore`, `DocStore`,
-`LeaseStore`, plus DDL and boot. `mxcore` assembles it into services and
-workflows. It depends on [`mxpersist`](https://github.com/ratulb/mxpersist) for the
-contracts, [`mxtree`](https://github.com/ratulb/mxtree) for XML primitives, and
-the pinned [`flare`](https://github.com/ratulb/flare) network stack.
+`LeaseStore`, plus DDL and boot. It is built on `mxpersist` for the contracts
+and [`mxtree`](https://github.com/ratulb/mxtree) for XML primitives.
 
 The Mojo package is named `src`, so imports look like:
 
@@ -51,7 +48,7 @@ mxdb-pg = { git = "https://github.com/ratulb/mxdb-pg", rev = "<pinned-rev>" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "<pinned-rev>" }
 ```
 
-`flare` and `mxtree` arrive through the package's run dependencies. For local
+`mxtree` arrives through the package's run dependencies. For local
 development:
 
 ```bash
@@ -81,8 +78,8 @@ def open_db() raises -> PostgresDB[FlareWire]:
     client.connect(
         PgConfig(
             "127.0.0.1",     # host (also the TLS server name)
-            "mxcore",       # user
-            "mxcore_test",  # database
+            "mx",           # user
+            "mx_test",      # database
             "secret",       # password (SCRAM-SHA-256)
             FlareWire.random_nonce(),
             False,          # require_tls
@@ -111,8 +108,8 @@ argument) enables certificate verification.
 
 | Piece | File |
 |---|---|
-| flare-free `Wire` contract (`read_some`, `write_all`, `upgrade_tls`, `close`) | `src/ports.mojo` |
-| the only flare adapter (`FlareWire` over `TcpStream`/`TlsStream`) | `src/net_flare.mojo` |
+| `Wire` contract (`read_some`, `write_all`, `upgrade_tls`, `close`) | `src/ports.mojo` |
+| the only network adapter (`FlareWire`) | `src/net_flare.mojo` |
 | framing, startup, auth, query pipelines, `PgClient` | `src/pg_wire.mojo` |
 | SHA-256, HMAC-SHA-256, PBKDF2, base64, SCRAM client | `src/scram.mojo` |
 
@@ -310,9 +307,9 @@ All integration tasks are gated on `MX_PG_TEST=1` and read:
 export MX_PG_TEST=1
 export MX_PG_HOST=127.0.0.1
 export MX_PG_PORT=5432
-export MX_PG_USER=mxcore
+export MX_PG_USER=mx
 export MX_PG_PASSWORD=secret
-export MX_PG_DATABASE=mxcore_test   # must end in _test
+export MX_PG_DATABASE=mx_test      # must end in _test
 export MX_PG_CA=/path/to/ca.pem     # optional, for TLS verification
 pixi run test-doc-store-pg
 ```
@@ -336,7 +333,7 @@ is torn and recovery/replay must settle exactly once.
 | `docs/` | vision, networking spike/discussion/decision records, remote-actor protocol |
 | `tools/` | `struct_ddl.mojo` CLI entry and `remote_sim.py` |
 
-`src/` modules: `ports` (Wire), `net_flare` (flare adapter), `pg_wire`
+`src/` modules: `ports` (Wire), `net_flare` (network adapter), `pg_wire`
 (protocol client), `scram` (crypto), `typed_table` (OID codecs),
 `schema_meta` (catalog lines to column metadata), `pool`, `session_state`,
 `statement_cache`, `db_store`, `doc_store`, `ddl`, `db_boot`, `durable`,
@@ -344,19 +341,18 @@ is torn and recovery/replay must settle exactly once.
 
 ## Boundaries and conventions
 
-- flare imports live only in `src/net_flare.mojo`; codecs are sans-I/O and use
-  caller-owned buffers.
-- The mxcore scheduler is an in-process struct. Network code never spawns,
-  owns, or mutates it; handlers enqueue commands and an mxcore-owned pump
-  drives it.
-- Do not vendor flare: patch the fork and consume a pinned commit/tag.
+- network imports live only in `src/net_flare.mojo`; codecs are sans-I/O and
+  use caller-owned buffers.
+- The scheduler is an in-process struct. Network code never spawns, owns, or
+  mutates it; handlers enqueue commands and an owned pump drives it.
+- Do not vendor the network stack; consume a pinned dependency.
 - No new dependencies or FFI libraries without sign-off.
 - New parsers/codecs need a fuzz harness; new test files must be registered in
   `pixi.toml`.
 
 ## Status and limits
 
-- PostgreSQL is the only backend; `mxdb-mongo` is deferred.
+- PostgreSQL is the only backend.
 - `PostgresDB.query` accepts a per-call `timeout_ms`, but socket-level
   timeouts configured on the connection currently govern I/O.
 - The XML document path is the primary contract. The struct path is additive:
@@ -373,4 +369,3 @@ is torn and recovery/replay must settle exactly once.
 - `docs/NET_SPIKES.md` - the N0-N14 spike checklist and results.
 - `docs/NET_DISCUSSION.md` - historical networking discussion.
 - `docs/REMOTE_ACTORS.md` - the remote-actor delivery spec.
-- `mxcore/docs/VISION.md` - the canonical family vision.

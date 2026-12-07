@@ -64,4 +64,12 @@ def main() raises:
         rejected_include = True
     assert_true(rejected_include, "invalid include rejected")
     print("  ok   invalid arguments rejected")
+    var xml_leak = run(
+        "grep -l mxtree tests/struct_pkg/__init__.mojo 2>/dev/null"
+    )
+    assert_true(
+        xml_leak.strip().byte_length() == 0,
+        "struct fixture must not import mxtree",
+    )
+    print("  ok   struct fixture is XMLform-free")
     print("struct cli tests passed")

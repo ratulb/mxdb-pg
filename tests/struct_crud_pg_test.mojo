@@ -1,10 +1,8 @@
 from std.collections import List
 from std.os import getenv
 
-from mxtree import XMLform
-
 from mxpersist.db_store import DbValue
-from mxpersist.struct_schema import Key, Persistable
+from mxpersist.struct_schema import Key, Persistable, Row
 from mxpersist.struct_store import delete_struct, get_struct, put_struct
 
 from src.db_store import PostgresDB
@@ -25,22 +23,13 @@ struct Customer(Persistable):
     var active: Bool
 
     @staticmethod
-    def from_body(root: XMLform) raises -> Self:
-        var id = String()
-        var name = String()
-        var age = 0
-        var active = False
-        for c in root.children():
-            var tag = String(c.tag())
-            if tag == "id":
-                id = c.text()
-            elif tag == "name":
-                name = c.text()
-            elif tag == "age":
-                age = Int(c.text())
-            elif tag == "active":
-                active = c.text() == "true"
-        return Self(Key[String](id), name, age, active)
+    def from_row(row: Row) raises -> Self:
+        return Self(
+            Key[String](row.text("id")),
+            row.text("name"),
+            row.int("age"),
+            row.bool("active"),
+        )
 
 
 def _env_int(name: String, default: String) raises -> Int:
@@ -63,7 +52,8 @@ def make_db() raises -> PostgresDB[FlareWire]:
     if not database.endswith("_test"):
         raise Error("MX_PG_DATABASE must end with _test")
     var password = getenv("MX_PG_PASSWORD", "mxcore_test")
-    var wire = FlareWire.connect(host, UInt16(port), 5000, "")
+    var ca_bundle = getenv("MX_PG_CA", "")
+    var wire = FlareWire.connect(host, UInt16(port), 5000, ca_bundle)
     var client = PgClient(wire^, 5000)
     client.connect(
         PgConfig(

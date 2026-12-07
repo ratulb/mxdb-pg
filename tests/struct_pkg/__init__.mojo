@@ -1,6 +1,4 @@
-from mxtree import XMLform
-
-from mxpersist.struct_schema import Key, Persistable
+from mxpersist.struct_schema import Key, Persistable, Row
 
 
 @fieldwise_init
@@ -12,22 +10,13 @@ struct Customer(Persistable):
     var active: Bool
 
     @staticmethod
-    def from_body(root: XMLform) raises -> Self:
-        var id = String()
-        var name = String()
-        var age = 0
-        var active = False
-        for c in root.children():
-            var tag = String(c.tag())
-            if tag == "id":
-                id = c.text()
-            elif tag == "name":
-                name = c.text()
-            elif tag == "age":
-                age = Int(c.text())
-            elif tag == "active":
-                active = c.text() == "true"
-        return Self(Key[String](id), name, age, active)
+    def from_row(row: Row) raises -> Self:
+        return Self(
+            Key[String](row.text("id")),
+            row.text("name"),
+            row.int("age"),
+            row.bool("active"),
+        )
 
 
 @fieldwise_init
@@ -37,13 +26,5 @@ struct Tag(Persistable):
     var label: String
 
     @staticmethod
-    def from_body(root: XMLform) raises -> Self:
-        var id = 0
-        var label = String()
-        for c in root.children():
-            var tag = String(c.tag())
-            if tag == "id":
-                id = Int(c.text())
-            elif tag == "label":
-                label = c.text()
-        return Self(Key[Int](id), label)
+    def from_row(row: Row) raises -> Self:
+        return Self(Key[Int](row.int("id")), row.text("label"))

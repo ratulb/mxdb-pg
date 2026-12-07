@@ -1,4 +1,4 @@
-from mxpersist.struct_schema import Key, Persistable, Row
+from mxpersist.struct_schema import Key, Link, Persistable, Row
 
 
 @fieldwise_init
@@ -16,6 +16,22 @@ struct Customer(Persistable):
             row.text("name"),
             row.int("age"),
             row.bool("active"),
+        )
+
+
+@fieldwise_init
+struct Order(Persistable):
+    comptime doc_name = String("order")
+    var id: Key[String]
+    var customer: Link[Customer]
+    var total: Int
+
+    @staticmethod
+    def from_row(row: Row) raises -> Self:
+        return Self(
+            Key[String](row.text("id")),
+            Link[Customer](row.text("customer")),
+            row.int("total"),
         )
 
 

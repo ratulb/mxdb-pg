@@ -81,7 +81,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[35421bae] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[a3246544] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[38c2e0ba] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -141,7 +141,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[16ebfecb] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[b0b93a22] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[ebf902a8] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_3.conda
@@ -195,7 +195,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[754d5f4f] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[1aed82bf] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[c83498f6] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
   dev:
     channels:
@@ -262,7 +262,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[35421bae] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[a3246544] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[38c2e0ba] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/91/ad/7f52f92cc65c23778daff7eec4ee2099236694a0a4723a5f180d0708b607/psycopg2_binary-2.9.13-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       linux-aarch64:
@@ -323,7 +323,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[16ebfecb] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[b0b93a22] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[ebf902a8] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/3d/2a/1a472059b198942d99651656e2bc610575584478bfe68d297ecabbd4887f/psycopg2_binary-2.9.13-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
       osx-arm64:
@@ -378,7 +378,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[754d5f4f] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
-      - conda_source: mxpersist[1aed82bf] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[c83498f6] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/0f/f4/e3a789de34c9ac25d20b25c2be583da16394a2ba0926da1c863653831f41/psycopg2_binary-2.9.13-cp314-cp314-macosx_11_0_arm64.whl
   fuzz:
@@ -445,7 +445,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[35421bae] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
       - conda_source: mozz[342db52f] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[a3246544] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[38c2e0ba] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -506,7 +506,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[16ebfecb] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
       - conda_source: mozz[5ce28010] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[b0b93a22] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[ebf902a8] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_3.conda
@@ -561,7 +561,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[754d5f4f] @ git+https://github.com/ratulb/flare?rev=98d302725e764c42fcad2fd73da21b59eedff0ad#98d302725e764c42fcad2fd73da21b59eedff0ad
       - conda_source: mozz[b3bf81b1] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[1aed82bf] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+      - conda_source: mxpersist[c83498f6] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -3994,40 +3994,7 @@ packages:
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
   - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
   - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
-- conda_source: mxpersist[1aed82bf] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
-  version: 0.1.0
-  build: h60d57d3_0
-  subdir: osx-arm64
-  variants:
-    target_platform: osx-arm64
-  depends:
-  - mxtree
-  source_depends:
-    mxtree:
-      git: https://github.com/ratulb/mxtree
-      rev: 76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
-  build_packages:
-  - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-  - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.14-9_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libexpat-2.11.0-h367fcd6_0.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libffi-3.7.0-h47dc5ef_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libmpdec-4.0.0-h84a0fba_2.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libpython-3.14.10-h0af5753_101_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libsqlite-3.54.1-h34a968b_101.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libzlib-1.3.2-hd9a3630_4.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/python-3.14.10-h44ed58d_101_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-h8b90a29_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
-  - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
-  - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
-  - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
-- conda_source: mxpersist[a3246544] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+- conda_source: mxpersist[38c2e0ba] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
   version: 0.1.0
   build: hb0f4dca_0
   subdir: linux-64
@@ -4065,7 +4032,40 @@ packages:
   - conda: https://conda.modular.com/max/linux-64/mojo-compiler-1.2.0-release.conda
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
   - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
-- conda_source: mxpersist[b0b93a22] @ git+https://github.com/ratulb/mxpersist?rev=d9658319154cce0bca99fd7684cbca3c8c330785#d9658319154cce0bca99fd7684cbca3c8c330785
+- conda_source: mxpersist[c83498f6] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
+  version: 0.1.0
+  build: h60d57d3_0
+  subdir: osx-arm64
+  variants:
+    target_platform: osx-arm64
+  depends:
+  - mxtree
+  source_depends:
+    mxtree:
+      git: https://github.com/ratulb/mxtree
+      rev: 76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
+  build_packages:
+  - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
+  - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.14-9_cp314.conda
+  - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libexpat-2.11.0-h367fcd6_0.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libffi-3.7.0-h47dc5ef_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libmpdec-4.0.0-h84a0fba_2.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libpython-3.14.10-h0af5753_101_cp314.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libsqlite-3.54.1-h34a968b_101.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libzlib-1.3.2-hd9a3630_4.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/python-3.14.10-h44ed58d_101_cp314.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-h8b90a29_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
+  - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
+  - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
+  - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
+- conda_source: mxpersist[ebf902a8] @ git+https://github.com/ratulb/mxpersist?rev=7538a9b869d272a88ce6041b55c15d3ead47171c#7538a9b869d272a88ce6041b55c15d3ead47171c
   version: 0.1.0
   build: he8cfe8b_0
   subdir: linux-aarch64

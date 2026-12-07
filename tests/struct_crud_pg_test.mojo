@@ -2,7 +2,8 @@ from std.collections import List
 from std.os import getenv
 
 from mxpersist.db_store import DbValue
-from mxpersist.struct_schema import Key, Persistable, Row
+from mxpersist.doc_store import RefReq
+from mxpersist.struct_schema import Key, Link, Persistable, Row
 from mxpersist.struct_store import delete_struct, get_struct, put_struct
 
 from src.db_store import PostgresDB
@@ -29,6 +30,22 @@ struct Customer(Persistable):
             row.text("name"),
             row.int("age"),
             row.bool("active"),
+        )
+
+
+@fieldwise_init
+struct Order(Persistable):
+    comptime doc_name = String("order")
+    var id: Key[String]
+    var customer: Link[Customer]
+    var total: Int
+
+    @staticmethod
+    def from_row(row: Row) raises -> Self:
+        return Self(
+            Key[String](row.text("id")),
+            Link[Customer](row.text("customer")),
+            row.int("total"),
         )
 
 
@@ -195,6 +212,108 @@ def main() raises:
         failed += 1
         print("  FAIL  delete left: " + left)
     _drop(db2, pg)
+
+    # 3) parent/child linkage: a Link field becomes a real FK
+    var pg2 = String("structlink_test")
+    _drop(db2, pg2)
+    var schema2 = schema_of(Customer.doc_def())
+    schema2.name = "shop"
+    schema2.docs.append(Order.doc_def())
+    var ddl2 = generate_ddl(schema2, pg2)
+    for stmt in ddl2.statements:
+        _ = _q(db2, stmt)
+    var db3 = make_db()
+    var store2 = PostgresDocStore[PostgresDB[FlareWire]](db3^, schema2^, pg2)
+
+    _ = put_struct(
+        store2,
+        Customer(Key[String]("c1"), "Ann", 30, True),
+        namespace="shop",
+    )
+    var orev = put_struct(
+        store2,
+        Order(Key[String]("o1"), Link[Customer]("c1"), 10),
+        namespace="shop",
+    )
+    if orev == 1:
+        passed += 1
+        print("  ok    child row inserted with a parent link")
+    else:
+        failed += 1
+        print("  FAIL  child rev: " + String(orev))
+
+    var oread = get_struct[PostgresDocStore[PostgresDB[FlareWire]], Order](
+        store2, "o1", namespace="shop"
+    )
+    var link_ok = False
+    if oread:
+        var got_o = oread.take()
+        if got_o.customer.key == "c1" and got_o.total == 10:
+            link_ok = True
+    if link_ok:
+        passed += 1
+        print("  ok    get_struct reconstructs the parent link")
+    else:
+        failed += 1
+        print("  FAIL  get_struct link")
+
+    var refs = store2.referrers(
+        RefReq(
+            "shop", "order", "c1", "customer", "", False, 10, False, 1_048_576
+        ),
+        5000,
+    )
+    if len(refs.rows) == 1 and refs.rows[0].key == "o1":
+        passed += 1
+        print("  ok    referrers finds the child by parent key")
+    else:
+        failed += 1
+        print("  FAIL  referrers rows: " + String(len(refs.rows)))
+
+    var bad_parent = False
+    try:
+        _ = put_struct(
+            store2,
+            Order(Key[String]("o2"), Link[Customer]("missing"), 1),
+            namespace="shop",
+        )
+    except:
+        bad_parent = True
+    if bad_parent:
+        passed += 1
+        print("  ok    a missing parent is rejected by the FK")
+    else:
+        failed += 1
+        print("  FAIL  missing parent accepted")
+
+    var parent_kept = False
+    try:
+        _ = delete_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](
+            store2, "c1", namespace="shop"
+        )
+    except:
+        parent_kept = True
+    if parent_kept:
+        passed += 1
+        print("  ok    deleting a referenced parent is refused")
+    else:
+        failed += 1
+        print("  FAIL  referenced parent deleted")
+
+    _ = delete_struct[PostgresDocStore[PostgresDB[FlareWire]], Order](
+        store2, "o1", namespace="shop"
+    )
+    _ = delete_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](
+        store2, "c1", namespace="shop"
+    )
+    var left2 = _q(db2, 'SELECT count(*) FROM "' + pg2 + '".customer')
+    if left2 == "0":
+        passed += 1
+        print("  ok    child then parent delete leaves no rows")
+    else:
+        failed += 1
+        print("  FAIL  rows left: " + left2)
+    _drop(db2, pg2)
 
     print("")
     print(String(passed) + " passed, " + String(failed) + " failed")

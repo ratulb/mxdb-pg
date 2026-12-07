@@ -65,7 +65,11 @@ def make_db() raises -> PostgresDB[FlareWire]:
     var password = getenv("MX_PG_PASSWORD", "mxcore_test")
     var wire = FlareWire.connect(host, UInt16(port), 5000, "")
     var client = PgClient(wire^, 5000)
-    client.connect(PgConfig(host, user, database, password, FlareWire.random_nonce(), False))
+    client.connect(
+        PgConfig(
+            host, user, database, password, FlareWire.random_nonce(), False
+        )
+    )
     var pool = ConnectionPool[FlareWire](1)
     pool.add(client^)
     return PostgresDB[FlareWire](pool^)
@@ -87,7 +91,10 @@ def _drop(mut db: PostgresDB[FlareWire], pg: String):
 
 def main() raises:
     if getenv("MX_PG_TEST", "") != "1":
-        print("SKIP: set MX_PG_TEST=1 and MX_PG_* to run real Postgres struct tests")
+        print(
+            "SKIP: set MX_PG_TEST=1 and MX_PG_* to run real Postgres struct"
+            " tests"
+        )
         return
     var passed = 0
     var failed = 0
@@ -138,15 +145,24 @@ def main() raises:
         failed += 1
         print("  FAIL  put_struct rev: " + String(rev))
 
-    var read = get_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](store, "c1")
-    if read and read.value().name == "Ann" and read.value().age == 30:
+    var read = get_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](
+        store, "c1"
+    )
+    var read_ok = False
+    if read:
+        var got = read.take()
+        if got.name == "Ann" and got.age == 30 and got.active:
+            read_ok = True
+    if read_ok:
         passed += 1
         print("  ok    get_struct reconstructed the row")
     else:
         failed += 1
         print("  FAIL  get_struct")
 
-    var rev2 = put_struct(store, Customer(Key[String]("c1"), "Ann B", 31, False), expect_rev=1)
+    var rev2 = put_struct(
+        store, Customer(Key[String]("c1"), "Ann B", 31, False), expect_rev=1
+    )
     if rev2 == 2:
         passed += 1
         print("  ok    CAS update bumped to rev 2")
@@ -156,7 +172,9 @@ def main() raises:
 
     var conflict = False
     try:
-        _ = put_struct(store, Customer(Key[String]("c1"), "X", 1, True), expect_rev=1)
+        _ = put_struct(
+            store, Customer(Key[String]("c1"), "X", 1, True), expect_rev=1
+        )
     except:
         conflict = True
     if conflict:
@@ -166,7 +184,9 @@ def main() raises:
         failed += 1
         print("  FAIL  stale EXPECT_REV accepted")
 
-    var body = _q(db2, 'SELECT mx_body FROM "' + pg + '".customer WHERE id = \'c1\'')
+    var body = _q(
+        db2, 'SELECT mx_body FROM "' + pg + "\".customer WHERE id = 'c1'"
+    )
     if body.find("<name>Ann B</name>") >= 0:
         passed += 1
         print("  ok    mx_body holds the canonical struct XML")
@@ -174,7 +194,9 @@ def main() raises:
         failed += 1
         print("  FAIL  mx_body: " + body)
 
-    _ = delete_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](store, "c1", expect_rev=2)
+    _ = delete_struct[PostgresDocStore[PostgresDB[FlareWire]], Customer](
+        store, "c1", expect_rev=2
+    )
     var left = _q(db2, 'SELECT count(*) FROM "' + pg + '".customer')
     if left == "0":
         passed += 1

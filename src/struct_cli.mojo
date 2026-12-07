@@ -12,20 +12,29 @@ errors.
 """
 from std.collections import List
 from std.io import FileHandle
+from std.os import getenv
 from std.subprocess import run
 
 from mxpersist import DocDef, ListDef, Member, Schema
+from mxpersist.db_store import DbValue
 from mxpersist.schema import _fnv1a64_hex
+from .db_store import PostgresDB
 from .ddl import generate_ddl
+from .net_flare import FlareWire
+from .pg_wire import PgClient, PgConfig
+from .pool import ConnectionPool
 
-comptime HARNESS_PATH = "build/struct_ddl_harness.mojo"
+comptime HARNESS_DIR = "build/struct_ddl"
+comptime HARNESS_PATH = "build/struct_ddl/harness.mojo"
 
 
 def usage() -> String:
     return (
         "usage: struct-ddl --struct <module.Type> [-I <path>]... "
-        "[--emit ddl|schema] [--pg-schema <name>]\n"
-        "  -I accepts a source directory or a precompiled .mojoc package"
+        "[--emit ddl|schema] [--pg-schema <name>] [--apply]\n"
+        "  -I accepts a source directory or a precompiled .mojoc package\n"
+        "  --apply executes the DDL against Postgres (MX_PG_HOST, MX_PG_PORT,\n"
+        "          MX_PG_USER, MX_PG_PASSWORD, MX_PG_DATABASE, MX_PG_CA)"
     )
 
 
@@ -67,6 +76,29 @@ def _valid_include(s: String) -> Bool:
     return True
 
 
+def _abs(path: String) raises -> String:
+    """Absolute include path: mojo resolves -I relative to the main file's root.
+    """
+    if path.startswith("/"):
+        return path.copy()
+    return String(run("pwd").strip()) + "/" + path
+
+
+def _search_path(path: String) raises -> String:
+    """A directory mojo can search: a `.mojoc` file is passed via its parent."""
+    var abs = _abs(path)
+    if not abs.endswith(".mojoc"):
+        return abs^
+    var b = abs.as_bytes()
+    var slash = -1
+    for i in range(len(b)):
+        if b[i] == 47:  # '/'
+            slash = i
+    if slash <= 0:
+        return abs^
+    return String(StringSlice(unsafe_from_utf8=b[:slash]))
+
+
 def _split_struct(path: String) -> Tuple[String, String]:
     var b = path.as_bytes()
     var idx = -1
@@ -93,7 +125,7 @@ def _harness(module: String, type_name: String) -> String:
 
 
 def _write_harness(text: String) raises:
-    _ = run("mkdir -p build")
+    _ = run("mkdir -p " + HARNESS_DIR)
     var f = FileHandle(HARNESS_PATH, "w")
     _ = f.write(text)
     f.close()
@@ -171,6 +203,7 @@ def run_cli(args: List[String]) raises -> String:
     var includes = List[String]()
     var emit = String("ddl")
     var pg_schema = String()
+    var apply = False
     var i = 1
     while i < len(args):
         var a = args[i]
@@ -189,6 +222,9 @@ def run_cli(args: List[String]) raises -> String:
                 raise Error("struct-ddl: --emit needs a value\n" + usage())
             emit = args[i + 1].copy()
             i += 2
+        elif a == "--apply":
+            apply = True
+            i += 1
         elif a == "--pg-schema":
             if i + 1 >= len(args):
                 raise Error("struct-ddl: --pg-schema needs a value\n" + usage())
@@ -215,7 +251,7 @@ def run_cli(args: List[String]) raises -> String:
 
     var cmd = String("mojo run")
     for inc in includes:
-        cmd += " -I " + inc
+        cmd += " -I " + _search_path(inc)
     cmd += " " + HARNESS_PATH + " 2>&1; echo RC=$?"
     var out = run(cmd)
     if out.find("RC=0") < 0:
@@ -226,4 +262,49 @@ def run_cli(args: List[String]) raises -> String:
         return _schema_semantic_text(d)
     var s = schema_of(d)
     var ddl = generate_ddl(s, pg_schema)
+    if apply:
+        _apply(ddl.statements)
     return ddl.script()
+
+
+def _env_int(name: String, default: String) raises -> Int:
+    var v = getenv(name, default)
+    var n = 0
+    var saw = False
+    for c in v.codepoint_slices():
+        if c < "0" or c > "9":
+            break
+        saw = True
+        n = n * 10 + (ord(c) - ord("0"))
+    if not saw:
+        return Int(default)
+    return n
+
+
+def open_db() raises -> PostgresDB[FlareWire]:
+    """One pooled connection from the MX_PG_* environment."""
+    var host = getenv("MX_PG_HOST", "127.0.0.1")
+    var port = _env_int("MX_PG_PORT", "5432")
+    var user = getenv("MX_PG_USER", "mxcore_test")
+    var database = getenv("MX_PG_DATABASE", "mxcore_test")
+    var password = getenv("MX_PG_PASSWORD", "mxcore_test")
+    var ca_bundle = getenv("MX_PG_CA", "")
+    var wire = FlareWire.connect(host, UInt16(port), 5000, ca_bundle)
+    var client = PgClient(wire^, 5000)
+    client.connect(
+        PgConfig(
+            host, user, database, password, FlareWire.random_nonce(), False
+        )
+    )
+    var pool = ConnectionPool[FlareWire](1)
+    pool.add(client^)
+    return PostgresDB[FlareWire](pool^)
+
+
+def _apply(statements: List[String]) raises:
+    var db = open_db()
+    try:
+        for stmt in statements:
+            _ = db.query(stmt, List[DbValue](), 5000)
+    except e:
+        raise Error("struct-ddl: apply failed: " + String(e))

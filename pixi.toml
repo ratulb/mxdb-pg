@@ -15,8 +15,8 @@ backend = { name = "pixi-build-mojo", version = "*" }
 [package.build-dependencies]
 mojo-compiler = ">=1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "82b6b955808ac6855bc842dcbbf53011202a97f7" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "1e6c48470237d6e703df1648630860119364c555" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "06dbf096bd04728f2946d66e27431cf4246547cd" }
 
 [package.build.config.pkg]
 name = "src"
@@ -24,14 +24,14 @@ path = "src"
 
 [package.run-dependencies]
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "82b6b955808ac6855bc842dcbbf53011202a97f7" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "1e6c48470237d6e703df1648630860119364c555" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "06dbf096bd04728f2946d66e27431cf4246547cd" }
 
 [dependencies]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "82b6b955808ac6855bc842dcbbf53011202a97f7" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "1e6c48470237d6e703df1648630860119364c555" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "06dbf096bd04728f2946d66e27431cf4246547cd" }
 
 [feature.dev.pypi-dependencies]
 psycopg2-binary = ">=2.9,<3"
@@ -68,6 +68,7 @@ n16 = "mojo -I . spikes/n16_db_store.mojo"
 n17 = "mojo run -I . spikes/n17_durable.mojo"
 struct-ddl = "mojo run -I . tools/struct_ddl.mojo"
 test-struct-cli = "mojo run -I . tests/struct_cli_test.mojo"
+test-struct-crud-pg = "mojo run -I . tests/struct_crud_pg_test.mojo"
 test-doc-store = "mojo run -I . tests/doc_store_test.mojo"
 test-doc-store-pg = "mojo run -I . tests/doc_store_pg_test.mojo"
 test-lease-pg = "mojo run -I . tests/lease_pg_test.mojo"

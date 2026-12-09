@@ -506,6 +506,35 @@ def load_inbox_corr[D: DBStore & Movable & Deinitable](
     return Optional[String](result.rows[0][0].text)
 
 
+def load_inbox_by_seq[D: DBStore & Movable & Deinitable](
+    mut store: D, peer_node: String, sender: String, receiver: String, seq: Int
+) raises -> Optional[List[String]]:
+    """Oldest inbox row at exactly `seq` for one (peer, sender, receiver)."""
+    var params = List[DbValue]()
+    params.append(_txt(peer_node))
+    params.append(_txt(sender))
+    params.append(_txt(receiver))
+    params.append(_num(seq))
+    var result = store.query(
+        String(
+            "SELECT msg_id, body, corr, status FROM mx_inbox "
+            "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 AND seq = $4 "
+            "ORDER BY msg_id LIMIT 1"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return Optional[List[String]]()
+    var out = List[String]()
+    for i in range(len(result.rows[0])):
+        if result.rows[0][i].is_null:
+            out.append(String())
+        else:
+            out.append(result.rows[0][i].text.copy())
+    return Optional[List[String]](out^)
+
+
 def load_inbox_water[D: DBStore & Movable & Deinitable](
     mut store: D, peer_node: String, sender: String, receiver: String
 ) raises -> Int:
@@ -595,6 +624,8 @@ def advance_inbox_water[D: DBStore & Movable & Deinitable](
                 status != String("processed")
                 and status != String("failed")
                 and status != String("dead")
+                and status != String("tombstone")
+                and status != String("expired")
             ):
                 break
             low += 1

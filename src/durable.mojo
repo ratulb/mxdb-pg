@@ -48,6 +48,10 @@ def durable_session_sql() -> List[String]:
     out.append(String("SET synchronous_commit = on"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS corr TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS updated_ms BIGINT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS sender TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS receiver TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS seq BIGINT"))
+    out.append(String("ALTER TABLE mx_outbox ADD COLUMN IF NOT EXISTS seq BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS result TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS updated_ms BIGINT"))
     return out^
@@ -86,7 +90,22 @@ def durable_ddl() -> List[String]:
             "CREATE TABLE IF NOT EXISTS mx_inbox ("
             "msg_id TEXT PRIMARY KEY, peer_node TEXT NOT NULL, body TEXT NOT NULL, "
             "status TEXT NOT NULL, corr TEXT, received_ms BIGINT NOT NULL, "
-            "updated_ms BIGINT)"
+            "updated_ms BIGINT, sender TEXT, receiver TEXT, seq BIGINT)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_inbox_water ("
+            "peer_node TEXT NOT NULL, sender TEXT NOT NULL, receiver TEXT NOT NULL, "
+            "low_water BIGINT NOT NULL, updated_ms BIGINT NOT NULL, "
+            "PRIMARY KEY(peer_node, sender, receiver))"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_pair_seq ("
+            "sender TEXT NOT NULL, receiver TEXT NOT NULL, next_seq BIGINT NOT NULL, "
+            "updated_ms BIGINT NOT NULL, PRIMARY KEY(sender, receiver))"
         )
     )
     out.append(
@@ -224,7 +243,8 @@ def enqueue_outbox[
     body: String,
     dedupe_key: String,
     now_ms: Int,
-) raises:
+) raises -> Bool:
+    """Insert one outbox row; returns True only when a new row was created."""
     var params = List[DbValue]()
     params.append(_txt(id))
     params.append(_txt(node))
@@ -237,13 +257,79 @@ def enqueue_outbox[
     params.append(_txt(dedupe_key))
     params.append(_num(now_ms))
     params.append(_num(now_ms))
-    _ = store.query(
+    var result = store.query(
         String(
             "INSERT INTO mx_outbox("
             "id, node, op, target, body, status, attempts, next_attempt_ms, "
             "dedupe_key, created_ms, updated_ms) "
             "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) "
-            "ON CONFLICT(dedupe_key) DO NOTHING"
+            "ON CONFLICT(dedupe_key) DO NOTHING RETURNING id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows) > 0
+
+
+def allocate_pair_seq[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D, sender: String, receiver: String, now_ms: Int
+) raises -> Int:
+    """Allocate the next per-(sender, receiver) sequence number.
+
+    The caller owns the transaction and only calls this after the outbox
+    insert actually created a row, so a duplicate insert burns no number.
+    """
+    var select_sql = String(
+        "SELECT next_seq FROM mx_pair_seq WHERE sender = $1 AND receiver = $2 FOR UPDATE"
+    )
+    var row = store.query(select_sql, _params2(sender, receiver), MX_DB_TIMEOUT_MS)
+    if len(row.rows) == 0:
+        var insert = List[DbValue]()
+        insert.append(_txt(sender))
+        insert.append(_txt(receiver))
+        insert.append(_num(1))
+        insert.append(_num(now_ms))
+        _ = store.query(
+            String(
+                "INSERT INTO mx_pair_seq(sender, receiver, next_seq, updated_ms) "
+                "VALUES ($1, $2, $3, $4) ON CONFLICT(sender, receiver) DO NOTHING"
+            ),
+            insert,
+            MX_DB_TIMEOUT_MS,
+        )
+        row = store.query(select_sql, _params2(sender, receiver), MX_DB_TIMEOUT_MS)
+    var next = _number(_value(row, 0, 0))
+    var update = List[DbValue]()
+    update.append(_txt(sender))
+    update.append(_txt(receiver))
+    update.append(_num(next + 1))
+    update.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "UPDATE mx_pair_seq SET next_seq = $3, updated_ms = $4 "
+            "WHERE sender = $1 AND receiver = $2"
+        ),
+        update,
+        MX_DB_TIMEOUT_MS,
+    )
+    return next
+
+
+def set_outbox_seq[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D, id: String, seq: Int, body: String, now_ms: Int
+) raises:
+    var params = List[DbValue]()
+    params.append(_txt(id))
+    params.append(_num(seq))
+    params.append(_txt(body))
+    params.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "UPDATE mx_outbox SET seq = $2, body = $3, updated_ms = $4 WHERE id = $1"
         ),
         params,
         MX_DB_TIMEOUT_MS,
@@ -358,7 +444,15 @@ def dead_letter_outbox[D: DBStore & Movable & Deinitable](
 
 
 def record_inbox_if_new[D: DBStore & Movable & Deinitable](
-    mut store: D, msg_id: String, peer_node: String, body: String, corr: String, now_ms: Int
+    mut store: D,
+    msg_id: String,
+    peer_node: String,
+    body: String,
+    corr: String,
+    now_ms: Int,
+    sender: String = "",
+    receiver: String = "",
+    seq: Int = 0,
 ) raises -> Bool:
     var params = List[DbValue]()
     params.append(_txt(msg_id))
@@ -368,11 +462,16 @@ def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     params.append(_txt(corr))
     params.append(_num(now_ms))
     params.append(_num(now_ms))
+    params.append(_txt(sender))
+    params.append(_txt(receiver))
+    params.append(_num(seq))
     var result = store.query(
         String(
-            "INSERT INTO mx_inbox(msg_id, peer_node, body, status, corr, received_ms, updated_ms) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT(msg_id) DO NOTHING "
-            "RETURNING msg_id"
+            "INSERT INTO mx_inbox("
+            "msg_id, peer_node, body, status, corr, received_ms, updated_ms, "
+            "sender, receiver, seq) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) "
+            "ON CONFLICT(msg_id) DO NOTHING RETURNING msg_id"
         ),
         params,
         MX_DB_TIMEOUT_MS,
@@ -405,6 +504,122 @@ def load_inbox_corr[D: DBStore & Movable & Deinitable](
     if len(result.rows) == 0 or len(result.rows[0]) == 0 or result.rows[0][0].is_null:
         return Optional[String]()
     return Optional[String](result.rows[0][0].text)
+
+
+def load_inbox_water[D: DBStore & Movable & Deinitable](
+    mut store: D, peer_node: String, sender: String, receiver: String
+) raises -> Int:
+    var params = List[DbValue]()
+    params.append(_txt(peer_node))
+    params.append(_txt(sender))
+    params.append(_txt(receiver))
+    var result = store.query(
+        String(
+            "SELECT low_water FROM mx_inbox_water "
+            "WHERE peer_node = $1 AND sender = $2 AND receiver = $3"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return 0
+    return _number(_value(result, 0, 0))
+
+
+def advance_inbox_water[D: DBStore & Movable & Deinitable](
+    mut store: D, peer_node: String, sender: String, receiver: String, now_ms: Int
+) raises -> Int:
+    """Advance the contiguous low-water mark over terminal inbox rows.
+
+    Gaps and non-terminal rows stop the mark; retention-based gap filling and
+    tombstones are not implemented yet.
+    """
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var key = List[DbValue]()
+        key.append(_txt(peer_node))
+        key.append(_txt(sender))
+        key.append(_txt(receiver))
+        var row = store.query(
+            String(
+                "SELECT low_water FROM mx_inbox_water "
+                "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 FOR UPDATE"
+            ),
+            key.copy(),
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(row.rows) == 0:
+            var insert = List[DbValue]()
+            insert.append(_txt(peer_node))
+            insert.append(_txt(sender))
+            insert.append(_txt(receiver))
+            insert.append(_num(0))
+            insert.append(_num(now_ms))
+            _ = store.query(
+                String(
+                    "INSERT INTO mx_inbox_water("
+                    "peer_node, sender, receiver, low_water, updated_ms) "
+                    "VALUES ($1, $2, $3, $4, $5) "
+                    "ON CONFLICT(peer_node, sender, receiver) DO NOTHING"
+                ),
+                insert,
+                MX_DB_TIMEOUT_MS,
+            )
+            row = store.query(
+                String(
+                    "SELECT low_water FROM mx_inbox_water "
+                    "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 FOR UPDATE"
+                ),
+                key.copy(),
+                MX_DB_TIMEOUT_MS,
+            )
+        var low = _number(_value(row, 0, 0))
+        while True:
+            var probe_params = List[DbValue]()
+            probe_params.append(_txt(peer_node))
+            probe_params.append(_txt(sender))
+            probe_params.append(_txt(receiver))
+            probe_params.append(_num(low + 1))
+            var probe = store.query(
+                String(
+                    "SELECT status FROM mx_inbox WHERE peer_node = $1 "
+                    "AND sender = $2 AND receiver = $3 AND seq = $4"
+                ),
+                probe_params,
+                MX_DB_TIMEOUT_MS,
+            )
+            if len(probe.rows) == 0:
+                break
+            var status = _value(probe, 0, 0)
+            if (
+                status != String("processed")
+                and status != String("failed")
+                and status != String("dead")
+            ):
+                break
+            low += 1
+        var update = List[DbValue]()
+        update.append(_txt(peer_node))
+        update.append(_txt(sender))
+        update.append(_txt(receiver))
+        update.append(_num(low))
+        update.append(_num(now_ms))
+        _ = store.query(
+            String(
+                "UPDATE mx_inbox_water SET low_water = $4, updated_ms = $5 "
+                "WHERE peer_node = $1 AND sender = $2 AND receiver = $3"
+            ),
+            update,
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return low
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        raise e
 
 
 def record_effect_result[D: DBStore & Movable & Deinitable](

@@ -4,16 +4,20 @@ from std.testing import assert_equal, assert_true
 from mxpersist.db_store import DBStore, DbResult, DbValue
 
 from src.durable import (
+    advance_inbox_water,
+    allocate_pair_seq,
     check_durable_schema,
     claim_outbox,
     durable_ddl,
     enqueue_outbox,
     init_durable_schema,
+    load_inbox_water,
     load_instance,
     load_reply,
     reserve_durable_id,
     save_instance,
     save_reply,
+    set_outbox_seq,
 )
 
 
@@ -25,6 +29,9 @@ struct FakeDurableDB(DBStore, Movable):
     var instance_snapshot: String
     var reply_status: String
     var reply_body: String
+    var pair_seq: Dict[String, Int]
+    var water: Dict[String, Int]
+    var inbox_seq_status: Dict[String, String]
 
     def __init__(out self):
         self.sql_log = List[String]()
@@ -34,6 +41,9 @@ struct FakeDurableDB(DBStore, Movable):
         self.instance_snapshot = String()
         self.reply_status = String()
         self.reply_body = String()
+        self.pair_seq = Dict[String, Int]()
+        self.water = Dict[String, Int]()
+        self.inbox_seq_status = Dict[String, String]()
 
     def query(
         mut self, sql: String, params: List[DbValue], timeout_ms: Int
@@ -94,6 +104,62 @@ struct FakeDurableDB(DBStore, Movable):
             row.append(DbValue(False, self.reply_body))
             result.rows.append(row^)
             return result^
+        if sql.startswith("SELECT next_seq FROM mx_pair_seq"):
+            var key = params[0].text + String(">") + params[1].text
+            if key in self.pair_seq:
+                result.fields.append(String("next_seq"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, String(self.pair_seq[key])))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("INSERT INTO mx_pair_seq"):
+            var key = params[0].text + String(">") + params[1].text
+            if key not in self.pair_seq:
+                self.pair_seq[key] = Int(params[2].text)
+            return result^
+        if sql.startswith("UPDATE mx_pair_seq"):
+            var key = params[0].text + String(">") + params[1].text
+            self.pair_seq[key] = Int(params[2].text)
+            return result^
+        if sql.startswith("SELECT low_water FROM mx_inbox_water"):
+            var key = (
+                params[0].text + String(">") + params[1].text + String(">") + params[2].text
+            )
+            if key in self.water:
+                result.fields.append(String("low_water"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, String(self.water[key])))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("INSERT INTO mx_inbox_water"):
+            var key = (
+                params[0].text + String(">") + params[1].text + String(">") + params[2].text
+            )
+            if key not in self.water:
+                self.water[key] = Int(params[3].text)
+            return result^
+        if sql.startswith("UPDATE mx_inbox_water"):
+            var key = (
+                params[0].text + String(">") + params[1].text + String(">") + params[2].text
+            )
+            self.water[key] = Int(params[3].text)
+            return result^
+        if sql.startswith("SELECT status FROM mx_inbox WHERE peer_node"):
+            var key = (
+                params[0].text
+                + String(">")
+                + params[1].text
+                + String(">")
+                + params[2].text
+                + String(">")
+                + params[3].text
+            )
+            if key in self.inbox_seq_status:
+                result.fields.append(String("status"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, self.inbox_seq_status[key]))
+                result.rows.append(row^)
+            return result^
         if sql.startswith("INSERT INTO mx_instances"):
             self.instance_snapshot = params[3].text
             return result^
@@ -148,7 +214,7 @@ def test_node_ids() raises:
 
 def test_outbox_and_state_helpers() raises:
     var store = FakeDurableDB()
-    enqueue_outbox(
+    _ = enqueue_outbox(
         store,
         String("n1:1"),
         String("n1"),
@@ -183,6 +249,28 @@ def test_outbox_and_state_helpers() raises:
     assert_equal(reply[1], String("ok"))
 
 
+def test_pair_seq() raises:
+    var store = FakeDurableDB()
+    assert_equal(allocate_pair_seq(store, String("a"), String("b"), 1000), 1)
+    assert_equal(allocate_pair_seq(store, String("a"), String("b"), 1000), 2)
+    assert_equal(allocate_pair_seq(store, String("a"), String("c"), 1000), 1)
+    set_outbox_seq(store, String("n1:1"), 7, String("<message seq='7'/>"), 1000)
+    assert_true(_has_sql(store, String("UPDATE mx_outbox SET seq = $2")))
+
+
+def test_inbox_water() raises:
+    var store = FakeDurableDB()
+    store.inbox_seq_status[String("p>a>b>1")] = String("processed")
+    store.inbox_seq_status[String("p>a>b>2")] = String("processed")
+    store.inbox_seq_status[String("p>a>b>4")] = String("processed")
+    assert_equal(advance_inbox_water(store, String("p"), String("a"), String("b"), 1000), 2)
+    assert_equal(load_inbox_water(store, String("p"), String("a"), String("b")), 2)
+    store.inbox_seq_status[String("p>a>b>3")] = String("processed")
+    assert_equal(advance_inbox_water(store, String("p"), String("a"), String("b"), 1000), 4)
+    store.inbox_seq_status[String("p>a>b>5")] = String("processing")
+    assert_equal(advance_inbox_water(store, String("p"), String("a"), String("b"), 1000), 4)
+
+
 def main() raises:
     test_init_and_schema()
     print("  ok   init and schema")
@@ -192,4 +280,8 @@ def main() raises:
     print("  ok   node ids")
     test_outbox_and_state_helpers()
     print("  ok   durable helpers")
+    test_pair_seq()
+    print("  ok   pair sequence")
+    test_inbox_water()
+    print("  ok   inbox low-water")
     print("FakeDurableDB: durable schema and helpers passed")

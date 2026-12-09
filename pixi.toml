@@ -10,18 +10,18 @@ name = "mxdb-pg"
 version = "0.1.0"
 
 [package.build]
-backend = { name = "pixi-build-mojo", version = "0.2.10" }
+backend = { name = "pixi-build-mojo", version = "==0.2.10" }
 
 [package.build-dependencies]
 mojo-compiler = ">=1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "600e64969c7fc5c0e0f36c16c70b773fbd2f876a" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [package.host-dependencies]
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "600e64969c7fc5c0e0f36c16c70b773fbd2f876a" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [package.build.config.pkg]
 name = "src"
@@ -30,13 +30,13 @@ path = "src"
 [package.run-dependencies]
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "600e64969c7fc5c0e0f36c16c70b773fbd2f876a" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [dependencies]
 mojo = "==1.2.0"
 flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "600e64969c7fc5c0e0f36c16c70b773fbd2f876a" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [feature.dev.pypi-dependencies]
 psycopg2-binary = ">=2.9,<3"

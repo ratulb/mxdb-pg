@@ -110,6 +110,12 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
+            "CREATE INDEX IF NOT EXISTS mx_inbox_pair_seq_idx "
+            "ON mx_inbox(peer_node, sender, receiver, seq)"
+        )
+    )
+    out.append(
+        String(
             "CREATE TABLE IF NOT EXISTS mx_effects ("
             "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
             "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
@@ -651,6 +657,40 @@ def advance_inbox_water[D: DBStore & Movable & Deinitable](
         except:
             pass
         raise e
+
+
+def prune_inbox[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    peer_node: String,
+    sender: String,
+    receiver: String,
+    ack_floor: Int,
+) raises -> Int:
+    """Delete acknowledged inbox rows at or below the pair's ack floor.
+
+    The low-water mark is the acknowledgement floor: every seq at or below it
+    is terminal, so the rows are dedupe history only. Non-terminal rows are
+    never removed even if they sit below the floor (that would be corruption,
+    not garbage). Returns the number of rows removed.
+    """
+    if ack_floor <= 0:
+        return 0
+    var params = List[DbValue]()
+    params.append(_txt(peer_node))
+    params.append(_txt(sender))
+    params.append(_txt(receiver))
+    params.append(_num(ack_floor))
+    var result = store.query(
+        String(
+            "DELETE FROM mx_inbox WHERE peer_node = $1 AND sender = $2 "
+            "AND receiver = $3 AND seq <= $4 AND status IN "
+            "('processed', 'failed', 'dead', 'tombstone', 'expired') "
+            "RETURNING msg_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows)
 
 
 def record_effect_result[D: DBStore & Movable & Deinitable](

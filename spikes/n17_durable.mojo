@@ -14,6 +14,7 @@ from src.durable import (
     load_inbox_water,
     load_instance,
     load_reply,
+    prune_inbox,
     reserve_durable_id,
     save_instance,
     save_reply,
@@ -160,6 +161,29 @@ struct FakeDurableDB(DBStore, Movable):
                 row.append(DbValue(False, self.inbox_seq_status[key]))
                 result.rows.append(row^)
             return result^
+        if sql.startswith("DELETE FROM mx_inbox"):
+            var prefix = (
+                params[0].text
+                + String(">")
+                + params[1].text
+                + String(">")
+                + params[2].text
+                + String(">")
+            )
+            var floor = Int(params[3].text)
+            var removed = List[String]()
+            for key in self.inbox_seq_status.keys():
+                if key.startswith(prefix):
+                    var parts = key.split(">")
+                    if Int(parts[len(parts) - 1]) <= floor:
+                        removed.append(key.copy())
+            result.fields.append(String("msg_id"))
+            for key in removed:
+                _ = self.inbox_seq_status.pop(key)
+                var row = List[DbValue]()
+                row.append(DbValue(False, key.copy()))
+                result.rows.append(row^)
+            return result^
         if sql.startswith("INSERT INTO mx_instances"):
             self.instance_snapshot = params[3].text
             return result^
@@ -271,6 +295,20 @@ def test_inbox_water() raises:
     assert_equal(advance_inbox_water(store, String("p"), String("a"), String("b"), 1000), 4)
 
 
+def test_inbox_prune() raises:
+    var store = FakeDurableDB()
+    store.inbox_seq_status[String("p>a>b>1")] = String("processed")
+    store.inbox_seq_status[String("p>a>b>2")] = String("tombstone")
+    store.inbox_seq_status[String("p>a>b>3")] = String("processed")
+    store.inbox_seq_status[String("p>a>b>5")] = String("buffered")
+    assert_equal(prune_inbox(store, String("p"), String("a"), String("b"), 2), 2)
+    assert_true(String("p>a>b>1") not in store.inbox_seq_status)
+    assert_true(String("p>a>b>2") not in store.inbox_seq_status)
+    assert_true(String("p>a>b>3") in store.inbox_seq_status)
+    assert_true(String("p>a>b>5") in store.inbox_seq_status)
+    assert_equal(prune_inbox(store, String("p"), String("a"), String("b"), 0), 0)
+
+
 def main() raises:
     test_init_and_schema()
     print("  ok   init and schema")
@@ -284,4 +322,6 @@ def main() raises:
     print("  ok   pair sequence")
     test_inbox_water()
     print("  ok   inbox low-water")
+    test_inbox_prune()
+    print("  ok   inbox prune")
     print("FakeDurableDB: durable schema and helpers passed")

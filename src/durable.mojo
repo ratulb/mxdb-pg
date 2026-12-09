@@ -690,8 +690,30 @@ def fill_inbox_gap[D: DBStore & Movable & Deinitable](
             MX_DB_TIMEOUT_MS,
         )
         if len(row.rows) == 0:
-            _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
-            return 0
+            var insert = List[DbValue]()
+            insert.append(_txt(peer_node))
+            insert.append(_txt(sender))
+            insert.append(_txt(receiver))
+            insert.append(_num(0))
+            insert.append(_num(now_ms))
+            _ = store.query(
+                String(
+                    "INSERT INTO mx_inbox_water("
+                    "peer_node, sender, receiver, low_water, updated_ms) "
+                    "VALUES ($1, $2, $3, $4, $5) "
+                    "ON CONFLICT(peer_node, sender, receiver) DO NOTHING"
+                ),
+                insert,
+                MX_DB_TIMEOUT_MS,
+            )
+            row = store.query(
+                String(
+                    "SELECT low_water FROM mx_inbox_water "
+                    "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 FOR UPDATE"
+                ),
+                key.copy(),
+                MX_DB_TIMEOUT_MS,
+            )
         var low = _number(_value(row, 0, 0))
         var probe_params = List[DbValue]()
         probe_params.append(_txt(peer_node))

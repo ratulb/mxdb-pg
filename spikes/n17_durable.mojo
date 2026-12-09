@@ -358,6 +358,12 @@ def test_inbox_gap_fill() raises:
     var idle = FakeDurableDB()
     idle.water[String("p>a>b")] = 5
     assert_equal(fill_inbox_gap(idle, String("p"), String("a"), String("b"), 9000, 1000), 5)
+    # No water row yet: it is seeded, then the stale gap is filled.
+    var cold = FakeDurableDB()
+    cold.inbox_seq_status[String("p>a>b>3")] = String("buffered")
+    cold.inbox_received[String("p>a>b>3")] = 1000
+    assert_equal(fill_inbox_gap(cold, String("p"), String("a"), String("b"), 2500, 1000), 2)
+    assert_equal(cold.water[String("p>a>b")], 2)
 
 
 def main() raises:

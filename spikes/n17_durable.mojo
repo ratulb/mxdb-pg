@@ -10,6 +10,7 @@ from src.durable import (
     claim_outbox,
     durable_ddl,
     enqueue_outbox,
+    fill_inbox_gap,
     init_durable_schema,
     load_inbox_water,
     load_instance,
@@ -33,6 +34,7 @@ struct FakeDurableDB(DBStore, Movable):
     var pair_seq: Dict[String, Int]
     var water: Dict[String, Int]
     var inbox_seq_status: Dict[String, String]
+    var inbox_received: Dict[String, Int]
 
     def __init__(out self):
         self.sql_log = List[String]()
@@ -45,6 +47,7 @@ struct FakeDurableDB(DBStore, Movable):
         self.pair_seq = Dict[String, Int]()
         self.water = Dict[String, Int]()
         self.inbox_seq_status = Dict[String, String]()
+        self.inbox_received = Dict[String, Int]()
 
     def query(
         mut self, sql: String, params: List[DbValue], timeout_ms: Int
@@ -159,6 +162,35 @@ struct FakeDurableDB(DBStore, Movable):
                 result.fields.append(String("status"))
                 var row = List[DbValue]()
                 row.append(DbValue(False, self.inbox_seq_status[key]))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT seq, received_ms FROM mx_inbox"):
+            var prefix = (
+                params[0].text
+                + String(">")
+                + params[1].text
+                + String(">")
+                + params[2].text
+                + String(">")
+            )
+            var after = Int(params[3].text)
+            var best = -1
+            for key in self.inbox_seq_status.keys():
+                if key.startswith(prefix):
+                    var parts = key.split(">")
+                    var seq = Int(parts[len(parts) - 1])
+                    if seq > after and (best < 0 or seq < best):
+                        best = seq
+            if best > 0:
+                var key = prefix + String(best)
+                var received = 0
+                if key in self.inbox_received:
+                    received = self.inbox_received[key]
+                result.fields.append(String("seq"))
+                result.fields.append(String("received_ms"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, String(best)))
+                row.append(DbValue(False, String(received)))
                 result.rows.append(row^)
             return result^
         if sql.startswith("DELETE FROM mx_inbox"):
@@ -309,6 +341,25 @@ def test_inbox_prune() raises:
     assert_equal(prune_inbox(store, String("p"), String("a"), String("b"), 0), 0)
 
 
+def test_inbox_gap_fill() raises:
+    var store = FakeDurableDB()
+    store.water[String("p>a>b")] = 1
+    store.inbox_seq_status[String("p>a>b>4")] = String("buffered")
+    store.inbox_received[String("p>a>b>4")] = 1000
+    # Still inside the retention window: keep waiting.
+    assert_equal(fill_inbox_gap(store, String("p"), String("a"), String("b"), 1500, 1000), 1)
+    assert_equal(store.water[String("p>a>b")], 1)
+    # Older than retention: jump to just before the oldest later row.
+    assert_equal(fill_inbox_gap(store, String("p"), String("a"), String("b"), 2500, 1000), 3)
+    assert_equal(store.water[String("p>a>b")], 3)
+    # The frontier now exists, so there is no gap to fill.
+    assert_equal(fill_inbox_gap(store, String("p"), String("a"), String("b"), 9000, 1000), 3)
+    # No later row at all: an idle stream is not a gap.
+    var idle = FakeDurableDB()
+    idle.water[String("p>a>b")] = 5
+    assert_equal(fill_inbox_gap(idle, String("p"), String("a"), String("b"), 9000, 1000), 5)
+
+
 def main() raises:
     test_init_and_schema()
     print("  ok   init and schema")
@@ -324,4 +375,6 @@ def main() raises:
     print("  ok   inbox low-water")
     test_inbox_prune()
     print("  ok   inbox prune")
+    test_inbox_gap_fill()
+    print("  ok   inbox gap fill")
     print("FakeDurableDB: durable schema and helpers passed")

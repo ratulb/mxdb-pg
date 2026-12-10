@@ -955,10 +955,10 @@ def record_waiter_intent[D: DBStore & Movable & Deinitable](
 def load_effect_rows_for_actor[D: DBStore & Movable & Deinitable](
     mut store: D, actor: String
 ) raises -> List[List[String]]:
-    """Effect rows for one actor: effect_id, status, result (nulls as empty)."""
+    """Effect rows for one actor: effect_id, status, result, payload_hash."""
     var result = store.query(
         String(
-            "SELECT effect_id, status, result FROM mx_effects "
+            "SELECT effect_id, status, result, payload_hash FROM mx_effects "
             "WHERE actor = $1 ORDER BY effect_id"
         ),
         _params1(actor),

@@ -43,7 +43,7 @@ def make_db() raises -> PostgresDB[FlareWire]:
     var database = getenv("MX_PG_DATABASE", "mxcore_test")
     if not database.endswith("_test"): raise Error("MX_PG_DATABASE must end with _test")
     var password = getenv("MX_PG_PASSWORD", "mxcore_test")
-    var wire = FlareWire.connect(host, UInt16(port), 5000, "")
+    var wire = FlareWire.connect(host, UInt16(port), 5000, getenv("MX_PG_CA", ""))
     var client = PgClient(wire^, 5000)
     var nonce = FlareWire.random_nonce()
     client.connect(PgConfig(host, user, database, password, nonce, False))

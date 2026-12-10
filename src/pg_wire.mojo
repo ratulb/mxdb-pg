@@ -3,11 +3,16 @@ from std.sys import exit
 
 from src.ports import Wire
 from src.statement_cache import MAX_STATEMENTS, StatementCache
-from src.scram import (
-    ScramState,
-    scram_client_first,
-    scram_client_final,
-    scram_verify_server_final,
+from flare.pg.scram import ScramClient
+from flare.pg.wire import (
+    PgParams,
+    encode_bind,
+    encode_describe_portal,
+    encode_execute,
+    encode_parse,
+    encode_sasl_initial,
+    encode_sasl_response,
+    encode_sync,
 )
 
 
@@ -309,71 +314,38 @@ def _message(tag: UInt8, body: Span[UInt8, _]) -> List[UInt8]:
     return out^
 
 
-def _put_i16(mut buf: List[UInt8], value: Int):
-    var v = UInt16(value)
-    buf.append(UInt8(Int(v >> UInt16(8)) & 0xFF))
-    buf.append(UInt8(Int(v) & 0xFF))
-
-
 def _append_message(mut out: List[UInt8], tag: UInt8, body: Span[UInt8, _]):
     for b in _message(tag, body):
         out.append(b)
 
 
-def _parse_body(sql: String) raises -> List[UInt8]:
-    var body = _cstring("")
-    for b in _cstring(sql):
+def _close_statement_body(name: String) raises -> List[UInt8]:
+    var body = List[UInt8]()
+    body.append(UInt8(83))
+    for b in _cstring(name):
         body.append(b)
-    _put_i16(body, 0)
     return body^
 
 
-def _bind_body(params: Span[PgValue, _]) raises -> List[UInt8]:
-    var body = _cstring("")
-    for b in _cstring(""):
-        body.append(b)
-    _put_i16(body, 0)
-    _put_i16(body, len(params))
+def _to_pg_params(params: Span[PgValue, _]) raises -> PgParams:
+    var out = PgParams()
     for param in params:
         if param.is_null:
-            _put_i32(body, -1)
-            continue
-        var value = _bytes(param.text)
-        _put_i32(body, len(value))
-        for b in value:
-            body.append(b)
-    _put_i16(body, 0)
-    return body^
-
-
-def _describe_body() -> List[UInt8]:
-    var body = List[UInt8]()
-    body.append(UInt8(80))
-    for b in _cstring(""):
-        body.append(b)
-    return body^
-
-
-def _execute_body() -> List[UInt8]:
-    var body = _cstring("")
-    _put_i32(body, 0)
-    return body^
+            out.add_null()
+        else:
+            out.add(param.text)
+    return out^
 
 
 def encode_extended_query(
     sql: String, params: Span[PgValue, _]
 ) raises -> List[UInt8]:
     var out = List[UInt8]()
-    var parse = _parse_body(sql)
-    _append_message(out, UInt8(80), Span[UInt8, _](parse))
-    var bind = _bind_body(params)
-    _append_message(out, UInt8(66), Span[UInt8, _](bind))
-    var describe = _describe_body()
-    _append_message(out, UInt8(68), Span[UInt8, _](describe))
-    var execute = _execute_body()
-    _append_message(out, UInt8(69), Span[UInt8, _](execute))
-    var sync = List[UInt8]()
-    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    encode_parse("".as_bytes(), sql.as_bytes(), out)
+    encode_bind("".as_bytes(), _to_pg_params(params), out)
+    encode_describe_portal(out)
+    encode_execute(out)
+    encode_sync(out)
     return out^
 
 
@@ -391,44 +363,6 @@ def extended_tags(data: Span[UInt8, _]) raises -> List[UInt8]:
     return out^
 
 
-def _parse_named_body(name: String, sql: String) raises -> List[UInt8]:
-    var body = List[UInt8]()
-    for b in _cstring(name):
-        body.append(b)
-    for b in _cstring(sql):
-        body.append(b)
-    _put_i16(body, 0)
-    return body^
-
-
-def _bind_named_body(
-    name: String, params: Span[PgValue, _]
-) raises -> List[UInt8]:
-    var body = _cstring("")
-    for b in _cstring(name):
-        body.append(b)
-    _put_i16(body, 0)
-    _put_i16(body, len(params))
-    for param in params:
-        if param.is_null:
-            _put_i32(body, -1)
-            continue
-        var value = _bytes(param.text)
-        _put_i32(body, len(value))
-        for b in value:
-            body.append(b)
-    _put_i16(body, 0)
-    return body^
-
-
-def _close_statement_body(name: String) raises -> List[UInt8]:
-    var body = List[UInt8]()
-    body.append(UInt8(83))
-    for b in _cstring(name):
-        body.append(b)
-    return body^
-
-
 def encode_cached_query(
     sql: String,
     params: Span[PgValue, _],
@@ -442,20 +376,11 @@ def encode_cached_query(
             UInt8(67),
             Span[UInt8, _](_close_statement_body(close.value())),
         )
-    _append_message(
-        out,
-        UInt8(80),
-        Span[UInt8, _](_parse_named_body(name, sql)),
-    )
-    _append_message(
-        out,
-        UInt8(66),
-        Span[UInt8, _](_bind_named_body(name, params)),
-    )
-    _append_message(out, UInt8(68), Span[UInt8, _](_describe_body()))
-    _append_message(out, UInt8(69), Span[UInt8, _](_execute_body()))
-    var sync = List[UInt8]()
-    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    encode_parse(name.as_bytes(), sql.as_bytes(), out)
+    encode_bind(name.as_bytes(), _to_pg_params(params), out)
+    encode_describe_portal(out)
+    encode_execute(out)
+    encode_sync(out)
     return out^
 
 
@@ -463,15 +388,10 @@ def encode_cached_execute(
     name: String, params: Span[PgValue, _]
 ) raises -> List[UInt8]:
     var out = List[UInt8]()
-    _append_message(
-        out,
-        UInt8(66),
-        Span[UInt8, _](_bind_named_body(name, params)),
-    )
-    _append_message(out, UInt8(68), Span[UInt8, _](_describe_body()))
-    _append_message(out, UInt8(69), Span[UInt8, _](_execute_body()))
-    var sync = List[UInt8]()
-    _append_message(out, UInt8(83), Span[UInt8, _](sync))
+    encode_bind(name.as_bytes(), _to_pg_params(params), out)
+    encode_describe_portal(out)
+    encode_execute(out)
+    encode_sync(out)
     return out^
 
 
@@ -559,8 +479,7 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
 
     def _authenticate(mut self, config: PgConfig) raises:
         var auth_ok = False
-        var expected_signature = String("")
-        var scram_state = Optional[ScramState]()
+        var scram = Optional[ScramClient]()
         while True:
             var msg = self._read_message()
             if msg.tag == UInt8(69):
@@ -585,30 +504,43 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
             elif code == 10:
                 if not parse_sasl_mechanisms(Span[UInt8, _](msg.body)):
                     raise Error("postgres: SCRAM-SHA-256 not offered")
-                var first, client_state = scram_client_first(
-                    config.user, config.nonce
+                var client = ScramClient(
+                    config.user, config.password, config.nonce
                 )
-                scram_state = Optional(client_state)
-                var initial = _cstring("SCRAM-SHA-256")
-                _put_i32(initial, first.byte_length())
-                for b in _bytes(first):
-                    initial.append(b)
-                self._write(UInt8(112), Span[UInt8, _](initial))
+                var first = List[UInt8]()
+                client.client_first(first)
+                scram = Optional(client^)
+                var initial = List[UInt8]()
+                encode_sasl_initial(Span[UInt8, _](first), initial)
+                self.wire.write_all(
+                    Span[UInt8, _](initial), self.timeout_ms
+                )
             elif code == 11:
-                if not scram_state:
+                if not scram:
                     raise Error("postgres: unexpected SCRAM continue message")
-                var server_first = _text_from(Span[UInt8, _](msg.body), 4)
-                var final, signature = scram_client_final(
-                    scram_state.value(), config.password, server_first
+                try:
+                    scram.value().on_server_first(
+                        Span[UInt8, _](msg.body)[4:]
+                    )
+                except e:
+                    raise Error("postgres: " + String(e))
+                var final = List[UInt8]()
+                scram.value().client_final(final)
+                var response = List[UInt8]()
+                encode_sasl_response(Span[UInt8, _](final), response)
+                self.wire.write_all(
+                    Span[UInt8, _](response), self.timeout_ms
                 )
-                expected_signature = signature
-                var response = _bytes(final)
-                self._write(UInt8(112), Span[UInt8, _](response))
             elif code == 12:
-                if expected_signature.byte_length() == 0:
+                if not scram:
                     raise Error("postgres: unexpected SCRAM final message")
-                var server_final = _text_from(Span[UInt8, _](msg.body), 4)
-                scram_verify_server_final(server_final, expected_signature)
+                try:
+                    scram.value().verify_server_final(
+                        Span[UInt8, _](msg.body)[4:]
+                    )
+                except e:
+                    raise Error("postgres: " + String(e))
+                scram.value().forget()
             else:
                 raise Error("postgres: unsupported authentication method")
 

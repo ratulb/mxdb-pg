@@ -31,7 +31,7 @@ def test_error_terminator() raises:
     for b in String("SERROR\x00C1234\x00Mbad thing\x00\x00").as_bytes():
         bytes.append(b)
     _assert(
-        pg_error_text(Span[UInt8](bytes)) == String("postgres: bad thing"),
+        pg_error_text(Span[UInt8](bytes)) == String("postgres[1234]: bad thing"),
         "assertion failed: error response terminator",
     )
 
@@ -64,7 +64,7 @@ def target(data: List[UInt8]) raises:
         try:
             var message = pg_error_text(payload)
             _assert(
-                message.startswith("postgres:"),
+                message.startswith("postgres"),
                 "assertion failed: error prefix",
             )
             _assert(

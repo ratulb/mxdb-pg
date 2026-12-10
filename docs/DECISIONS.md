@@ -54,6 +54,10 @@ Design direction:
 - Pooling tracks `ReadyForQuery` status (`I`/`T`/`E`), refuses to reuse failed slots, and issues `ROLLBACK` before returning a slot left in a transaction. Pool access stays behind the command/completion boundary; mxcore scheduler access is still indirect.
 - Statement caching is per connection and bounded: first use sends named `Parse`, reuse sends `Bind`/`Describe`/`Execute`/`Sync`, eviction sends `Close` with the replacement pipeline, and server errors invalidate the SQL entry for re-parse.
 - No flare fork patch was needed.
+- Upstream flare now ships `flare.pg` (after v0.13.1). We adopted its SCRAM
+  client and frontend wire encoders under our own `Wire`/pool/transaction
+  layer; `PgSession`/`PgPool` are blocked by in-transaction statements,
+  simple-query support, and OID exposure. See `docs/FLARE_PG_HYBRID_PLAN.md`.
 
 ## Next step
 

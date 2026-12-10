@@ -3,7 +3,7 @@ from flare.tcp import TcpStream
 from flare.tls import TlsConfig, TlsStream
 
 from src.ports import Wire
-from src.scram import base64_encode
+from flare.crypto.base64 import base64_encode
 
 
 struct FlareWire(Movable, Wire):

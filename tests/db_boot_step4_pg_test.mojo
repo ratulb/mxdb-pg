@@ -33,7 +33,7 @@ def make_db() raises -> PostgresDB[FlareWire]:
     var host=getenv("MX_PG_HOST","127.0.0.1"); var port=_env_int("MX_PG_PORT","5432")
     var user=getenv("MX_PG_USER","mxcore"); var database=getenv("MX_PG_DATABASE","mxcore_test")
     if not database.endswith("_test"): raise Error("MX_PG_DATABASE must end with _test")
-    var wire=FlareWire.connect(host,UInt16(port),5000,"")
+    var wire=FlareWire.connect(host,UInt16(port),5000,getenv("MX_PG_CA", ""))
     var client=PgClient(wire^,5000); client.connect(PgConfig(host,user,database,getenv("MX_PG_PASSWORD","mxcore_test"),FlareWire.random_nonce(),False))
     var pool=ConnectionPool[FlareWire](1); pool.add(client^); return PostgresDB[FlareWire](pool^)
 

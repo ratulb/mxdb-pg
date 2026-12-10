@@ -11,6 +11,7 @@ from mxdb_pg.durable import (
     init_durable_schema,
     load_effect,
     record_waiter_intent,
+    set_expired_result,
 )
 from mxdb_pg.net_flare import FlareWire
 from mxdb_pg.pg_wire import PgClient, PgConfig
@@ -137,6 +138,14 @@ def main() raises:
     t.check("not due yet", len(claim_expired_effects(db, now, 10).rows) == 0)
     t.check("due claimed", len(claim_expired_effects(db, now + 60000, 10).rows) == 1)
     t.check("claimed once", len(claim_expired_effects(db, now + 60000, 10).rows) == 0)
+    t.check(
+        "expired result recorded",
+        set_expired_result(db, String("n1:req1"), String("timeout"), now),
+    )
+    t.check(
+        "expired result recorded once",
+        not set_expired_result(db, String("n1:req1"), String("timeout"), now),
+    )
     t.check(
         "late completion loses",
         not complete_effect(db, String("n1:req1"), String("done"), String("late"), now),

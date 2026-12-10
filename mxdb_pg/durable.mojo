@@ -434,9 +434,10 @@ def mark_outbox_failed[
     )
 
 
-def dead_letter_outbox[D: DBStore & Movable & Deinitable](
+def record_dead_letter[D: DBStore & Movable & Deinitable](
     mut store: D, id: String, target: String, body: String, reason: String, now_ms: Int
 ) raises:
+    """Keep one undeliverable message with the reason that rejected it."""
     var params = List[DbValue]()
     params.append(_txt(id))
     params.append(_txt(target))
@@ -451,6 +452,12 @@ def dead_letter_outbox[D: DBStore & Movable & Deinitable](
         params,
         MX_DB_TIMEOUT_MS,
     )
+
+
+def dead_letter_outbox[D: DBStore & Movable & Deinitable](
+    mut store: D, id: String, target: String, body: String, reason: String, now_ms: Int
+) raises:
+    record_dead_letter(store, id, target, body, reason, now_ms)
     var update = List[DbValue]()
     update.append(_txt(String("dead")))
     update.append(_num(now_ms))
@@ -893,11 +900,11 @@ def record_waiter_intent[D: DBStore & Movable & Deinitable](
 def load_effect[D: DBStore & Movable & Deinitable](
     mut store: D, effect_id: String
 ) raises -> DbResult:
-    """Read one effect row: status, result, deadline_ms, peer."""
+    """Read one effect row: status, result, deadline_ms, peer, payload_hash."""
     return store.query(
         String(
-            "SELECT status, result, deadline_ms, peer FROM mx_effects "
-            "WHERE effect_id = $1"
+            "SELECT status, result, deadline_ms, peer, payload_hash "
+            "FROM mx_effects WHERE effect_id = $1"
         ),
         _params1(effect_id),
         MX_DB_TIMEOUT_MS,
@@ -925,6 +932,26 @@ def complete_effect[D: DBStore & Movable & Deinitable](
         String(
             "UPDATE mx_effects SET status = $2, result = $3, updated_ms = $4 "
             "WHERE effect_id = $1 AND status = 'intent' RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(updated.rows) > 0
+
+
+def set_expired_result[D: DBStore & Movable & Deinitable](
+    mut store: D, effect_id: String, result: String, now_ms: Int
+) raises -> Bool:
+    """Attach the timeout completion to an already-claimed expired row."""
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_txt(result))
+    params.append(_num(now_ms))
+    var updated = store.query(
+        String(
+            "UPDATE mx_effects SET result = $2, updated_ms = $3 "
+            "WHERE effect_id = $1 AND status = 'expired' AND result IS NULL "
+            "RETURNING effect_id"
         ),
         params,
         MX_DB_TIMEOUT_MS,

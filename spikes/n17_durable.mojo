@@ -24,6 +24,7 @@ from mxdb_pg.durable import (
     reserve_durable_id,
     save_instance,
     save_reply,
+    set_expired_result,
     set_outbox_seq,
 )
 
@@ -243,13 +244,14 @@ struct FakeDurableDB(DBStore, Movable):
                 effect.append(String())
                 effect.append(params[5].text)
                 effect.append(params[4].text)
+                effect.append(params[6].text)
                 self.effects[id] = effect.copy()
                 result.fields.append(String("effect_id"))
                 var row = List[DbValue]()
                 row.append(DbValue(False, id))
                 result.rows.append(row^)
             return result^
-        if sql.startswith("SELECT status, result, deadline_ms, peer FROM mx_effects"):
+        if sql.startswith("SELECT status, result, deadline_ms, peer, payload_hash FROM mx_effects"):
             var id = params[0].text
             if id in self.effects:
                 var effect = self.effects[id].copy()
@@ -257,11 +259,13 @@ struct FakeDurableDB(DBStore, Movable):
                 result.fields.append(String("result"))
                 result.fields.append(String("deadline_ms"))
                 result.fields.append(String("peer"))
+                result.fields.append(String("payload_hash"))
                 var row = List[DbValue]()
                 row.append(DbValue(False, effect[1]))
                 row.append(DbValue(effect[2].byte_length() == 0, effect[2]))
                 row.append(DbValue(effect[3].byte_length() == 0, effect[3]))
                 row.append(DbValue(effect[4].byte_length() == 0, effect[4]))
+                row.append(DbValue(effect[5].byte_length() == 0, effect[5]))
                 result.rows.append(row^)
             return result^
         if sql.startswith("UPDATE mx_effects SET status = $2"):
@@ -275,6 +279,18 @@ struct FakeDurableDB(DBStore, Movable):
                 var row = List[DbValue]()
                 row.append(DbValue(False, id))
                 result.rows.append(row^)
+            return result^
+        if sql.startswith("UPDATE mx_effects SET result = $2"):
+            var id = params[0].text
+            if id in self.effects and self.effects[id][1] == String("expired"):
+                var effect = self.effects[id].copy()
+                if effect[2].byte_length() == 0:
+                    effect[2] = params[1].text
+                    self.effects[id] = effect.copy()
+                    result.fields.append(String("effect_id"))
+                    var row = List[DbValue]()
+                    row.append(DbValue(False, id))
+                    result.rows.append(row^)
             return result^
         if sql.startswith("UPDATE mx_effects SET status = 'expired'"):
             var now = Int(params[0].text)
@@ -478,6 +494,8 @@ def test_waiter_lifecycle() raises:
     # Due exactly once.
     assert_equal(len(claim_expired_effects(store, 2000, 10).rows), 1)
     assert_equal(len(claim_expired_effects(store, 2000, 10).rows), 0)
+    assert_true(set_expired_result(store, String("n1:req1"), String("timeout"), 2000))
+    assert_true(not set_expired_result(store, String("n1:req1"), String("timeout"), 2000))
     # A late completion loses the race against the sweep.
     assert_true(not complete_effect(store, String("n1:req1"), String("done"), String("late"), 2001))
     # A reply that arrives first completes once.

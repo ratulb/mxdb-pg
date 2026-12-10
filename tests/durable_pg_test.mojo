@@ -7,9 +7,12 @@ from mxdb_pg.db_store import PostgresDB
 from mxdb_pg.durable import (
     claim_expired_effects,
     complete_effect,
+    count_dead_letters,
     db_now_ms,
     init_durable_schema,
+    list_dead_letters,
     load_effect,
+    record_dead_letter,
     record_waiter_intent,
     set_expired_result,
 )
@@ -177,6 +180,27 @@ def main() raises:
         "completed waiter is not swept",
         len(claim_expired_effects(db, now + 60000, 10).rows) == 0,
     )
+
+    _ = db.query(
+        String("DROP TABLE IF EXISTS mx_dead_letters"), List[DbValue](), 5000
+    )
+    init_durable_schema(db)
+    record_dead_letter(db, String("dl-1"), String("remote"), String("<m1/>"), String("terminal"), now)
+    record_dead_letter(db, String("dl-2"), String("peer"), String("<m2/>"), String("late"), now + 1)
+    t.check("dead letters counted", count_dead_letters(db) == 2)
+    var listed = list_dead_letters(db, 10, 0)
+    t.check("dead letters listed", len(listed.rows) == 2)
+    t.check("dead letter newest first", listed.rows[0][0].text == "dl-2")
+    t.check("dead letter target", listed.rows[0][1].text == "peer")
+    t.check("dead letter reason", listed.rows[0][2].text == "late")
+    t.check("dead letter body", listed.rows[0][4].text == "<m2/>")
+    t.check("dead letter paging", len(list_dead_letters(db, 1, 1).rows) == 1)
+    var rejected = False
+    try:
+        _ = list_dead_letters(db, 0, 0)
+    except:
+        rejected = True
+    t.check("dead letter limit rejected", rejected)
 
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")
     if t.failed > 0:

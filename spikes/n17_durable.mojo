@@ -7,15 +7,20 @@ from mxdb_pg.durable import (
     advance_inbox_water,
     allocate_pair_seq,
     check_durable_schema,
+    claim_expired_effects,
     claim_outbox,
+    complete_effect,
+    db_now_ms,
     durable_ddl,
     enqueue_outbox,
     fill_inbox_gap,
     init_durable_schema,
+    load_effect,
     load_inbox_water,
     load_instance,
     load_reply,
     prune_inbox,
+    record_waiter_intent,
     reserve_durable_id,
     save_instance,
     save_reply,
@@ -35,6 +40,8 @@ struct FakeDurableDB(DBStore, Movable):
     var water: Dict[String, Int]
     var inbox_seq_status: Dict[String, String]
     var inbox_received: Dict[String, Int]
+    var now_ms: Int
+    var effects: Dict[String, List[String]]
 
     def __init__(out self):
         self.sql_log = List[String]()
@@ -48,6 +55,8 @@ struct FakeDurableDB(DBStore, Movable):
         self.water = Dict[String, Int]()
         self.inbox_seq_status = Dict[String, String]()
         self.inbox_received = Dict[String, Int]()
+        self.now_ms = 5000
+        self.effects = Dict[String, List[String]]()
 
     def query(
         mut self, sql: String, params: List[DbValue], timeout_ms: Int
@@ -216,6 +225,85 @@ struct FakeDurableDB(DBStore, Movable):
                 row.append(DbValue(False, key.copy()))
                 result.rows.append(row^)
             return result^
+        if sql.startswith("SELECT (extract(epoch from clock_timestamp())"):
+            result.fields.append(String("now"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, String(self.now_ms)))
+            result.rows.append(row^)
+            return result^
+        if (
+            sql.startswith("INSERT INTO mx_effects(")
+            and sql.find(String("deadline_ms")) >= 0
+        ):
+            var id = params[0].text
+            if id not in self.effects:
+                var effect = List[String]()
+                effect.append(params[1].text)
+                effect.append(String("intent"))
+                effect.append(String())
+                effect.append(params[5].text)
+                effect.append(params[4].text)
+                self.effects[id] = effect.copy()
+                result.fields.append(String("effect_id"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, id))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT status, result, deadline_ms, peer FROM mx_effects"):
+            var id = params[0].text
+            if id in self.effects:
+                var effect = self.effects[id].copy()
+                result.fields.append(String("status"))
+                result.fields.append(String("result"))
+                result.fields.append(String("deadline_ms"))
+                result.fields.append(String("peer"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, effect[1]))
+                row.append(DbValue(effect[2].byte_length() == 0, effect[2]))
+                row.append(DbValue(effect[3].byte_length() == 0, effect[3]))
+                row.append(DbValue(effect[4].byte_length() == 0, effect[4]))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("UPDATE mx_effects SET status = $2"):
+            var id = params[0].text
+            if id in self.effects and self.effects[id][1] == String("intent"):
+                var effect = self.effects[id].copy()
+                effect[1] = params[1].text
+                effect[2] = params[2].text
+                self.effects[id] = effect.copy()
+                result.fields.append(String("effect_id"))
+                var row = List[DbValue]()
+                row.append(DbValue(False, id))
+                result.rows.append(row^)
+            return result^
+        if sql.startswith("UPDATE mx_effects SET status = 'expired'"):
+            var now = Int(params[0].text)
+            var limit = Int(params[1].text)
+            var due = List[String]()
+            for id in self.effects.keys():
+                var effect = self.effects[id].copy()
+                if effect[1] != String("intent") or effect[3].byte_length() == 0:
+                    continue
+                if Int(effect[3]) > now:
+                    continue
+                due.append(id.copy())
+            result.fields.append(String("effect_id"))
+            result.fields.append(String("actor"))
+            result.fields.append(String("peer"))
+            result.fields.append(String("deadline_ms"))
+            for id in due:
+                if len(result.rows) >= limit:
+                    break
+                var effect = self.effects[id].copy()
+                effect[1] = String("expired")
+                self.effects[id] = effect.copy()
+                var row = List[DbValue]()
+                row.append(DbValue(False, id))
+                row.append(DbValue(False, effect[0]))
+                row.append(DbValue(effect[4].byte_length() == 0, effect[4]))
+                row.append(DbValue(False, effect[3]))
+                result.rows.append(row^)
+            return result^
         if sql.startswith("INSERT INTO mx_instances"):
             self.instance_snapshot = params[3].text
             return result^
@@ -366,6 +454,44 @@ def test_inbox_gap_fill() raises:
     assert_equal(cold.water[String("p>a>b")], 2)
 
 
+def test_waiter_lifecycle() raises:
+    var store = FakeDurableDB()
+    assert_equal(db_now_ms(store), 5000)
+    assert_true(
+        record_waiter_intent(
+            store, String("n1:req1"), String("actor"), String("7"), 1,
+            String("peer"), 2000, String("hash"), 1000,
+        )
+    )
+    # A redelivered turn reuses the row and keeps the original deadline.
+    assert_true(
+        not record_waiter_intent(
+            store, String("n1:req1"), String("actor"), String("7"), 1,
+            String("peer"), 9000, String("other"), 1500,
+        )
+    )
+    var row = load_effect(store, String("n1:req1"))
+    assert_equal(row.rows[0][0].text, String("intent"))
+    assert_equal(row.rows[0][2].text, String("2000"))
+    # Not due yet.
+    assert_equal(len(claim_expired_effects(store, 1500, 10).rows), 0)
+    # Due exactly once.
+    assert_equal(len(claim_expired_effects(store, 2000, 10).rows), 1)
+    assert_equal(len(claim_expired_effects(store, 2000, 10).rows), 0)
+    # A late completion loses the race against the sweep.
+    assert_true(not complete_effect(store, String("n1:req1"), String("done"), String("late"), 2001))
+    # A reply that arrives first completes once.
+    assert_true(
+        record_waiter_intent(
+            store, String("n1:req2"), String("actor"), String("7"), 1,
+            String("peer"), 3000, String("hash"), 1000,
+        )
+    )
+    assert_true(complete_effect(store, String("n1:req2"), String("done"), String("reply"), 2100))
+    assert_true(not complete_effect(store, String("n1:req2"), String("done"), String("reply"), 2101))
+    assert_equal(len(claim_expired_effects(store, 3000, 10).rows), 0)
+
+
 def main() raises:
     test_init_and_schema()
     print("  ok   init and schema")
@@ -383,4 +509,6 @@ def main() raises:
     print("  ok   inbox prune")
     test_inbox_gap_fill()
     print("  ok   inbox gap fill")
+    test_waiter_lifecycle()
+    print("  ok   waiter lifecycle")
     print("FakeDurableDB: durable schema and helpers passed")

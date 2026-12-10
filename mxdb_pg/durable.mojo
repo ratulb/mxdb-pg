@@ -54,6 +54,17 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_outbox ADD COLUMN IF NOT EXISTS seq BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS result TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS updated_ms BIGINT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS peer TEXT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS deadline_ms BIGINT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS payload_hash TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS kind TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS in_reply_to TEXT"))
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_effects_deadline_idx "
+            "ON mx_effects(status, deadline_ms)"
+        )
+    )
     return out^
 
 
@@ -90,7 +101,8 @@ def durable_ddl() -> List[String]:
             "CREATE TABLE IF NOT EXISTS mx_inbox ("
             "msg_id TEXT PRIMARY KEY, peer_node TEXT NOT NULL, body TEXT NOT NULL, "
             "status TEXT NOT NULL, corr TEXT, received_ms BIGINT NOT NULL, "
-            "updated_ms BIGINT, sender TEXT, receiver TEXT, seq BIGINT)"
+            "updated_ms BIGINT, sender TEXT, receiver TEXT, seq BIGINT, "
+            "kind TEXT, in_reply_to TEXT)"
         )
     )
     out.append(
@@ -119,6 +131,7 @@ def durable_ddl() -> List[String]:
             "CREATE TABLE IF NOT EXISTS mx_effects ("
             "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
             "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
+            "peer TEXT, deadline_ms BIGINT, payload_hash TEXT, "
             "created_ms BIGINT NOT NULL, updated_ms BIGINT)"
         )
     )
@@ -459,6 +472,8 @@ def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     sender: String = "",
     receiver: String = "",
     seq: Int = 0,
+    kind: String = "",
+    in_reply_to: String = "",
 ) raises -> Bool:
     var params = List[DbValue]()
     params.append(_txt(msg_id))
@@ -471,12 +486,14 @@ def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     params.append(_txt(sender))
     params.append(_txt(receiver))
     params.append(_num(seq))
+    params.append(DbValue(kind.byte_length() == 0, kind))
+    params.append(DbValue(in_reply_to.byte_length() == 0, in_reply_to))
     var result = store.query(
         String(
             "INSERT INTO mx_inbox("
             "msg_id, peer_node, body, status, corr, received_ms, updated_ms, "
-            "sender, receiver, seq) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) "
+            "sender, receiver, seq, kind, in_reply_to) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) "
             "ON CONFLICT(msg_id) DO NOTHING RETURNING msg_id"
         ),
         params,
@@ -818,6 +835,119 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
             "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
             "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status, "
             "result = EXCLUDED.result, updated_ms = EXCLUDED.updated_ms"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def db_now_ms[D: DBStore & Movable & Deinitable](mut store: D) raises -> Int:
+    """Read the database clock once; deadlines and expiry compare against it."""
+    var result = store.query(
+        String("SELECT (extract(epoch from clock_timestamp()) * 1000)::bigint"),
+        List[DbValue](),
+        MX_DB_TIMEOUT_MS,
+    )
+    return _number(_value(result, 0, 0))
+
+
+def record_waiter_intent[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    effect_id: String,
+    actor: String,
+    scope: String,
+    generation: Int,
+    peer: String,
+    deadline_ms: Int,
+    payload_hash: String,
+    now_ms: Int,
+) raises -> Bool:
+    """Insert a parked ASK waiter; returns True only when the row is new.
+
+    A redelivered turn reuses the row (same effect_id) and keeps the original
+    deadline, so the sweep and a late reply still race on one row.
+    """
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_txt(actor))
+    params.append(_txt(scope))
+    params.append(_num(generation))
+    params.append(_txt(peer))
+    params.append(DbValue(deadline_ms <= 0, String(deadline_ms)))
+    params.append(DbValue(payload_hash.byte_length() == 0, payload_hash))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "INSERT INTO mx_effects("
+            "effect_id, actor, scope, generation, status, peer, deadline_ms, "
+            "payload_hash, created_ms, updated_ms) "
+            "VALUES ($1, $2, $3, $4, 'intent', $5, $6, $7, $8, $8) "
+            "ON CONFLICT(effect_id) DO NOTHING RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows) > 0
+
+
+def load_effect[D: DBStore & Movable & Deinitable](
+    mut store: D, effect_id: String
+) raises -> DbResult:
+    """Read one effect row: status, result, deadline_ms, peer."""
+    return store.query(
+        String(
+            "SELECT status, result, deadline_ms, peer FROM mx_effects "
+            "WHERE effect_id = $1"
+        ),
+        _params1(effect_id),
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def complete_effect[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    effect_id: String,
+    status: String,
+    result: String,
+    now_ms: Int,
+) raises -> Bool:
+    """Move an intent to a terminal state; one conditional update wins.
+
+    Returns False when a reply or the sweep already completed the row, which
+    is how late replies are detected without a second lookup.
+    """
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_txt(status))
+    params.append(_txt(result))
+    params.append(_num(now_ms))
+    var updated = store.query(
+        String(
+            "UPDATE mx_effects SET status = $2, result = $3, updated_ms = $4 "
+            "WHERE effect_id = $1 AND status = 'intent' RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(updated.rows) > 0
+
+
+def claim_expired_effects[D: DBStore & Movable & Deinitable](
+    mut store: D, now_ms: Int, limit: Int
+) raises -> DbResult:
+    """Mark due waiters expired and return them; each row is claimed once."""
+    var params = List[DbValue]()
+    params.append(_num(now_ms))
+    params.append(_num(limit))
+    return store.query(
+        String(
+            "UPDATE mx_effects SET status = 'expired', updated_ms = $1 "
+            "WHERE effect_id IN ("
+            "SELECT effect_id FROM mx_effects "
+            "WHERE status = 'intent' AND deadline_ms IS NOT NULL "
+            "AND deadline_ms <= $1 ORDER BY deadline_ms LIMIT $2 "
+            "FOR UPDATE SKIP LOCKED) "
+            "RETURNING effect_id, actor, peer, deadline_ms"
         ),
         params,
         MX_DB_TIMEOUT_MS,

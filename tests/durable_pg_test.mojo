@@ -1,0 +1,183 @@
+# Real-Postgres proof for the durable waiter/sweep helpers (requires MX_PG_TEST=1).
+from std.collections import List
+from std.os import getenv
+
+from mxpersist.db_store import DbValue
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.durable import (
+    claim_expired_effects,
+    complete_effect,
+    db_now_ms,
+    init_durable_schema,
+    load_effect,
+    record_waiter_intent,
+    set_expired_result,
+)
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
+
+
+struct Tally:
+    var passed: Int
+    var failed: Int
+
+    def __init__(out self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(mut self, name: String, cond: Bool):
+        if cond:
+            self.passed += 1
+            print("  ok    " + name)
+        else:
+            self.failed += 1
+            print("  FAIL  " + name)
+
+
+def _env_int(name: String, default: String) raises -> Int:
+    var v = getenv(name, default)
+    var n = 0
+    var saw = False
+    for c in v.codepoint_slices():
+        if c < "0" or c > "9":
+            break
+        saw = True
+        n = n * 10 + (ord(c) - ord("0"))
+    return n if saw else Int(default)
+
+
+def make_db() raises -> PostgresDB[FlareWire]:
+    var host = getenv("MX_PG_HOST", "127.0.0.1")
+    var port = _env_int("MX_PG_PORT", "5432")
+    var user = getenv("MX_PG_USER", "mxcore_test")
+    var database = getenv("MX_PG_DATABASE", "mxcore_test")
+    if not database.endswith("_test"):
+        raise Error("MX_PG_DATABASE must end with _test")
+    var password = getenv("MX_PG_PASSWORD", "mxcore_test")
+    var wire = FlareWire.connect(host, UInt16(port), 5000, getenv("MX_PG_CA", ""))
+    var client = PgClient(wire^, 5000)
+    var nonce = FlareWire.random_nonce()
+    client.connect(PgConfig(host, user, database, password, nonce, False))
+    var pool = ConnectionPool[FlareWire](1)
+    pool.add(client^)
+    return PostgresDB[FlareWire](pool^)
+
+
+def main() raises:
+    if getenv("MX_PG_TEST", "") != "1":
+        print("durable_pg_test: skipped (set MX_PG_TEST=1)")
+        return
+    print("durable waiter/sweep")
+    var t = Tally()
+    var db = make_db()
+
+    # Start from the pre-Phase-2 shape to prove the migration adds columns
+    # without touching existing rows.
+    _ = db.query(String("DROP TABLE IF EXISTS mx_effects"), List[DbValue](), 5000)
+    _ = db.query(
+        String(
+            "CREATE TABLE mx_effects (effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, "
+            "scope TEXT NOT NULL, generation INTEGER NOT NULL, status TEXT NOT NULL, "
+            "result TEXT, created_ms BIGINT NOT NULL, updated_ms BIGINT)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effects(effect_id, actor, scope, generation, status, created_ms) "
+            "VALUES ('legacy:1', 'a', '0', 1, 'done', 1)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    init_durable_schema(db)
+    var legacy = load_effect(db, String("legacy:1"))
+    t.check("migration keeps old rows", len(legacy.rows) == 1)
+    t.check("migration keeps old status", legacy.rows[0][0].text == "done")
+    t.check("migration leaves deadline null", legacy.rows[0][2].is_null)
+
+    var now = db_now_ms(db)
+    t.check("database clock", now > 0)
+
+    t.check(
+        "waiter inserted",
+        record_waiter_intent(
+            db,
+            String("n1:req1"),
+            String("actor"),
+            String("7"),
+            1,
+            String("peer"),
+            now + 60000,
+            String("hash"),
+            now,
+        ),
+    )
+    t.check(
+        "duplicate waiter keeps the row",
+        not record_waiter_intent(
+            db,
+            String("n1:req1"),
+            String("actor"),
+            String("7"),
+            1,
+            String("peer"),
+            now + 120000,
+            String("other"),
+            now,
+        ),
+    )
+    var row = load_effect(db, String("n1:req1"))
+    t.check("waiter status", row.rows[0][0].text == "intent")
+    t.check(
+        "waiter keeps the first deadline",
+        row.rows[0][2].text == String(now + 60000),
+    )
+    t.check("not due yet", len(claim_expired_effects(db, now, 10).rows) == 0)
+    t.check("due claimed", len(claim_expired_effects(db, now + 60000, 10).rows) == 1)
+    t.check("claimed once", len(claim_expired_effects(db, now + 60000, 10).rows) == 0)
+    t.check(
+        "expired result recorded",
+        set_expired_result(db, String("n1:req1"), String("timeout"), now),
+    )
+    t.check(
+        "expired result recorded once",
+        not set_expired_result(db, String("n1:req1"), String("timeout"), now),
+    )
+    t.check(
+        "late completion loses",
+        not complete_effect(db, String("n1:req1"), String("done"), String("late"), now),
+    )
+
+    t.check(
+        "second waiter inserted",
+        record_waiter_intent(
+            db,
+            String("n1:req2"),
+            String("actor"),
+            String("7"),
+            1,
+            String("peer"),
+            now + 60000,
+            String("hash"),
+            now,
+        ),
+    )
+    t.check(
+        "reply completes",
+        complete_effect(db, String("n1:req2"), String("done"), String("reply"), now),
+    )
+    t.check(
+        "completion happens once",
+        not complete_effect(db, String("n1:req2"), String("done"), String("reply"), now),
+    )
+    t.check(
+        "completed waiter is not swept",
+        len(claim_expired_effects(db, now + 60000, 10).rows) == 0,
+    )
+
+    print(String(t.passed) + " passed, " + String(t.failed) + " failed")
+    if t.failed > 0:
+        raise Error("durable_pg_test failed")

@@ -110,6 +110,12 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
+            "CREATE INDEX IF NOT EXISTS mx_inbox_pair_seq_idx "
+            "ON mx_inbox(peer_node, sender, receiver, seq)"
+        )
+    )
+    out.append(
+        String(
             "CREATE TABLE IF NOT EXISTS mx_effects ("
             "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
             "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
@@ -651,6 +657,139 @@ def advance_inbox_water[D: DBStore & Movable & Deinitable](
         except:
             pass
         raise e
+
+
+def fill_inbox_gap[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    peer_node: String,
+    sender: String,
+    receiver: String,
+    now_ms: Int,
+    retention_ms: Int,
+) raises -> Int:
+    """Advance the low-water mark over a gap older than the retention window.
+
+    A missing seq is only treated as filled when a later inbox row proves the
+    sender moved past it and the oldest such row is older than the retention
+    window: redelivery of the missing message can no longer happen, so waiting
+    would wedge the pair forever. Returns the resulting mark (unchanged when
+    the frontier exists, there is no later row, or the gap is still young).
+    """
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var key = List[DbValue]()
+        key.append(_txt(peer_node))
+        key.append(_txt(sender))
+        key.append(_txt(receiver))
+        var row = store.query(
+            String(
+                "SELECT low_water FROM mx_inbox_water "
+                "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 FOR UPDATE"
+            ),
+            key.copy(),
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(row.rows) == 0:
+            var insert = List[DbValue]()
+            insert.append(_txt(peer_node))
+            insert.append(_txt(sender))
+            insert.append(_txt(receiver))
+            insert.append(_num(0))
+            insert.append(_num(now_ms))
+            _ = store.query(
+                String(
+                    "INSERT INTO mx_inbox_water("
+                    "peer_node, sender, receiver, low_water, updated_ms) "
+                    "VALUES ($1, $2, $3, $4, $5) "
+                    "ON CONFLICT(peer_node, sender, receiver) DO NOTHING"
+                ),
+                insert,
+                MX_DB_TIMEOUT_MS,
+            )
+            row = store.query(
+                String(
+                    "SELECT low_water FROM mx_inbox_water "
+                    "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 FOR UPDATE"
+                ),
+                key.copy(),
+                MX_DB_TIMEOUT_MS,
+            )
+        var low = _number(_value(row, 0, 0))
+        var probe_params = List[DbValue]()
+        probe_params.append(_txt(peer_node))
+        probe_params.append(_txt(sender))
+        probe_params.append(_txt(receiver))
+        probe_params.append(_num(low))
+        var probe = store.query(
+            String(
+                "SELECT seq, received_ms FROM mx_inbox WHERE peer_node = $1 "
+                "AND sender = $2 AND receiver = $3 AND seq > $4 "
+                "ORDER BY seq LIMIT 1"
+            ),
+            probe_params,
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(probe.rows) > 0:
+            var next_seq = _number(_value(probe, 0, 0))
+            var received_ms = _number(_value(probe, 0, 1))
+            if next_seq > low + 1 and received_ms + retention_ms <= now_ms:
+                var update = List[DbValue]()
+                update.append(_txt(peer_node))
+                update.append(_txt(sender))
+                update.append(_txt(receiver))
+                update.append(_num(next_seq - 1))
+                update.append(_num(now_ms))
+                _ = store.query(
+                    String(
+                        "UPDATE mx_inbox_water SET low_water = $4, updated_ms = $5 "
+                        "WHERE peer_node = $1 AND sender = $2 AND receiver = $3"
+                    ),
+                    update,
+                    MX_DB_TIMEOUT_MS,
+                )
+                low = next_seq - 1
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return low
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        raise e
+
+
+def prune_inbox[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    peer_node: String,
+    sender: String,
+    receiver: String,
+    ack_floor: Int,
+) raises -> Int:
+    """Delete acknowledged inbox rows at or below the pair's ack floor.
+
+    The low-water mark is the acknowledgement floor: every seq at or below it
+    is terminal, so the rows are dedupe history only. Non-terminal rows are
+    never removed even if they sit below the floor (that would be corruption,
+    not garbage). Returns the number of rows removed.
+    """
+    if ack_floor <= 0:
+        return 0
+    var params = List[DbValue]()
+    params.append(_txt(peer_node))
+    params.append(_txt(sender))
+    params.append(_txt(receiver))
+    params.append(_num(ack_floor))
+    var result = store.query(
+        String(
+            "DELETE FROM mx_inbox WHERE peer_node = $1 AND sender = $2 "
+            "AND receiver = $3 AND seq <= $4 AND status IN "
+            "('processed', 'failed', 'dead', 'tombstone', 'expired') "
+            "RETURNING msg_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows)
 
 
 def record_effect_result[D: DBStore & Movable & Deinitable](

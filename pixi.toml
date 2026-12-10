@@ -14,12 +14,12 @@ backend = { name = "pixi-build-mojo", version = "==0.2.10" }
 
 [package.build-dependencies]
 mojo-compiler = ">=1.2.0"
-flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
+flare = { git = "https://github.com/ehsanmok/flare.git", rev = "bbabd5471a94bb2ae3287895b58828bafe9f6c1c" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [package.host-dependencies]
-flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
+flare = { git = "https://github.com/ehsanmok/flare.git", rev = "bbabd5471a94bb2ae3287895b58828bafe9f6c1c" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
@@ -28,13 +28,13 @@ name = "src"
 path = "src"
 
 [package.run-dependencies]
-flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
+flare = { git = "https://github.com/ehsanmok/flare.git", rev = "bbabd5471a94bb2ae3287895b58828bafe9f6c1c" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
 [dependencies]
 mojo = "==1.2.0"
-flare = { git = "https://github.com/ratulb/flare.git", rev = "98d302725e764c42fcad2fd73da21b59eedff0ad" }
+flare = { git = "https://github.com/ehsanmok/flare.git", rev = "bbabd5471a94bb2ae3287895b58828bafe9f6c1c" }
 mxtree = { git = "https://github.com/ratulb/mxtree", rev = "76ffdd15f02cf4e0edf57077e061a5f4e5082b3c" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "867ef12" }
 
@@ -60,7 +60,6 @@ n6-certs = "bash spikes/n6_certs.sh"
 n6-spike = "mojo -I . spikes/n6_mtls_reload.mojo"
 n6 = { depends-on = ["n6-certs", "n6-spike"] }
 n7 = "mojo -I . spikes/n7_testing_harness.mojo"
-n8 = "mojo -I . spikes/n8_scram_module.mojo"
 n9-spike = "mojo -I . spikes/n9_pg_wire_auth.mojo"
 n9 = { depends-on = ["n1-certs", "n9-spike"] }
 n10 = "mojo -I . spikes/n10_typed_table.mojo"
@@ -71,6 +70,7 @@ n13 = "mojo -I . spikes/n13_pool.mojo"
 n14 = "mojo -I . spikes/n14_statement_cache.mojo"
 n16 = "mojo -I . spikes/n16_db_store.mojo"
 n17 = "mojo run -I . spikes/n17_durable.mojo"
+n18 = "mojo run -I . spikes/n18_flare_pg_session.mojo"
 struct-ddl = "mojo run -I . tools/struct_ddl.mojo"
 test-struct-cli = "mojo run -I . tests/struct_cli_test.mojo"
 test-struct-crud-pg = "mojo run -I . tests/struct_crud_pg_test.mojo"
@@ -80,20 +80,19 @@ test-lease-pg = "mojo run -I . tests/lease_pg_test.mojo"
 test-doc-store-crash-pg = "mojo run -I . tests/doc_store_crash_pg_test.mojo"
 build-doc-store-ref-runner = "mkdir -p build && mojo build -I . tests/doc_store_ref_runner.mojo -o build/doc_store_ref_runner"
 n123 = { depends-on = ["n1", "n2", "n3"] }
-n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14", "n16", "n17"] }
+n-all = { depends-on = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n9", "n10", "n11", "n12", "n13", "n14", "n16", "n17"] }
 
 [feature.dev.tasks]
 test-doc-store-ref-pg = { cmd = "python3 tests/doc_store_ref_test.py", depends-on = ["build-doc-store-ref-runner"] }
 
 [feature.fuzz.tasks]
-fuzz-scram = "mojo -I . fuzz/fuzz_scram.mojo"
 fuzz-pg-wire = "mojo -I . fuzz/fuzz_pg_wire.mojo"
 fuzz-typed-table = "mojo -I . fuzz/fuzz_typed_table.mojo"
 fuzz-schema-meta = "mojo -I . fuzz/fuzz_schema_meta.mojo"
 fuzz-extended-query = "mojo -I . fuzz/fuzz_extended_query.mojo"
 fuzz-session-state = "mojo -I . fuzz/fuzz_session_state.mojo"
 fuzz-statement-cache = "mojo -I . fuzz/fuzz_statement_cache.mojo"
-fuzz-all = { depends-on = ["fuzz-scram", "fuzz-pg-wire", "fuzz-typed-table", "fuzz-schema-meta", "fuzz-extended-query", "fuzz-session-state", "fuzz-statement-cache"] }
+fuzz-all = { depends-on = ["fuzz-pg-wire", "fuzz-typed-table", "fuzz-schema-meta", "fuzz-extended-query", "fuzz-session-state", "fuzz-statement-cache"] }
 
 [environments]
 default = { solve-group = "default" }

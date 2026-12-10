@@ -65,9 +65,49 @@ Hybrid adoption, staged:
 - Fork docs (archive or discard), `flare_vision` deletion, fork repo
   deletion.
 
+## Phase 1 findings (gate passed)
+
+- `PgSession` drives cleanly over `FlareWire`, plaintext and TLS
+  (`spikes/n18_flare_pg_session.mojo`), and our `PgClient` gives the same rows
+  on the same statements.
+- Blockers for adopting `PgSession`/`PgPool` as the whole driver:
+  1. No statements inside a transaction block: `begin()` requires
+     `reusable()` (idle and `ReadyForQuery` status `'I'`), so `BEGIN` followed
+     by any statement is refused. This is deliberate pool hygiene upstream
+     ("no call ever inherits another call's transaction") and breaks the
+     `BEGIN..COMMIT` pinning in `src/db_store.mojo`.
+  2. Extended query only: there is no simple-query (`'Q'`) encoder in
+     `flare.pg.wire`; `mxdb-pg` uses simple query for `BEGIN`/`COMMIT`/
+     `ROLLBACK`.
+  3. `decode_row_description` does not expose type OIDs, which
+     `src/typed_table.mojo` validates against generated `ColumnMeta`.
+
+## Phase 2 findings (gate passed)
+
+- Adopted from upstream (`flare.pg` at `bbabd547...`):
+  - `flare.pg.scram.ScramClient` for SCRAM-SHA-256 (deleted `src/scram.mojo`,
+    `fuzz/fuzz_scram.mojo`, `spikes/n8_scram_module.mojo`).
+  - `flare.pg.wire` frontend encoders for Parse/Bind/Describe/Execute/Sync and
+    SASL initial/response; kept our `Close` encoder (upstream has none) and
+    the simple-query encoder.
+- Kept: `src/ports.mojo` (`Wire`), `src/pool.mojo` leases, `BEGIN..COMMIT`
+  pinning in `src/db_store.mojo`, `MX_CRASH_*` hooks, OID-aware row
+  description parsing, `PgResult`/`PgValue` public surface.
+- Test fix: PG-backed tests now read `MX_PG_CA` instead of hardcoding an empty
+  CA bundle (local PG offers SSL, so the opportunistic TLS upgrade verifies).
+- Stale fuzz expectation fixed: `pg_error_text` has preserved SQLSTATE
+  (`postgres[1234]: ...`) for a while; `fuzz/fuzz_pg_wire.mojo` still expected
+  the old format.
+- Gates run against a local PostgreSQL 19 (SCRAM auth, SSL on):
+  `n18`, `test-doc-store`, `test-struct-cli`, `test-doc-store-pg`,
+  `test-lease-pg`, `test-struct-crud-pg`, `test-doc-store-crash-pg`,
+  `test-doc-store-ref-pg`, `db_boot_pg_test`, `db_boot_step4_pg_test`,
+  `fuzz-all` - all pass.
+
 ## Log
 
-- [ ] branch + this plan
-- [ ] flare pin bump to `bbabd547...`
-- [ ] Phase 1 spike + gate
-- [ ] Phase 2 adoption + gates
+- [x] branch + this plan
+- [x] flare pin bump to `bbabd547...`
+- [x] Phase 1 spike + gate
+- [x] Phase 2 adoption + gates
+- [ ] deferred: mx-http pin move, fork docs, `flare_vision`, fork repo

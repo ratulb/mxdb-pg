@@ -58,6 +58,8 @@ Design direction:
   client and frontend wire encoders under our own `Wire`/pool/transaction
   layer; `PgSession`/`PgPool` are blocked by in-transaction statements,
   simple-query support, and OID exposure. See `docs/FLARE_PG_HYBRID_PLAN.md`.
+- The `ratulb/flare` fork's only commits were an agent guide and a flare
+  VISION pointer; both are discarded (repo deleted) as flare-repo-specific.
 
 ## Next step
 

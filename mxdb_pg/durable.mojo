@@ -449,6 +449,38 @@ def dead_letter_outbox[D: DBStore & Movable & Deinitable](
     )
 
 
+def count_dead_letters[D: DBStore & Movable & Deinitable](
+    mut store: D
+) raises -> Int:
+    var result = store.query(
+        String("SELECT COUNT(*) FROM mx_dead_letters"),
+        List[DbValue](),
+        MX_DB_TIMEOUT_MS,
+    )
+    return _number(_value(result, 0, 0))
+
+
+def list_dead_letters[D: DBStore & Movable & Deinitable](
+    mut store: D, limit: Int, offset: Int
+) raises -> DbResult:
+    """Newest first: ``id, target, reason, failed_ms, body``."""
+    if limit < 1 or limit > 1000:
+        raise Error("mxdb-pg: dead-letter limit out of range")
+    if offset < 0:
+        raise Error("mxdb-pg: dead-letter offset out of range")
+    var params = List[DbValue]()
+    params.append(_num(limit))
+    params.append(_num(offset))
+    return store.query(
+        String(
+            "SELECT id, target, reason, failed_ms, body FROM mx_dead_letters "
+            "ORDER BY failed_ms DESC, id LIMIT $1 OFFSET $2"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
 def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     mut store: D,
     msg_id: String,

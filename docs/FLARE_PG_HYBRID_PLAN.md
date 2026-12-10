@@ -110,4 +110,7 @@ Hybrid adoption, staged:
 - [x] flare pin bump to `bbabd547...`
 - [x] Phase 1 spike + gate
 - [x] Phase 2 adoption + gates
-- [ ] deferred: mx-http pin move, fork docs, `flare_vision`, fork repo
+- [x] package rename `src` -> `mxdb_pg` on this branch (gates rerun green)
+- [ ] Phase B after `mxcore` actor-messaging chunk: merge to main, cut an
+  mxcore branch from actor-messaging, bump pins, rename mxcore imports, run
+  `pixi run check`, merge, then delete the flare fork

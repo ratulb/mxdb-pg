@@ -14,6 +14,9 @@ from mxdb_pg.durable import (
     load_effect,
     load_effect_rows_for_actor,
     load_inbox_row,
+    prune_replies,
+    prune_resolved_effects,
+    prune_txn_in_schema,
     record_dead_letter,
     record_waiter_intent,
     set_expired_result,
@@ -238,6 +241,79 @@ def main() raises:
     t.check("effect rows ordered", effect_rows[0][0] == "n1:req1")
     t.check("effect row status", effect_rows[0][1] == "expired")
     t.check("effect row result", effect_rows[1][2] == "reply")
+
+    _ = db.query(
+        String("DROP TABLE IF EXISTS mx_replies"), List[DbValue](), 5000
+    )
+    init_durable_schema(db)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_replies(corr, status, body, created_ms) VALUES "
+            "('old', 202, '', 100), ('young', 202, '', 5000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check("replies pruned by age", prune_replies(db, 1000, 10) == 1)
+    t.check("young reply kept", prune_replies(db, 1000, 10) == 0)
+
+    _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effects(effect_id, actor, scope, generation, status, "
+            "created_ms, updated_ms) VALUES "
+            "('keep:intent', 'r', '0', 1, 'intent', 1, 1), "
+            "('old:done', 'r', '0', 1, 'done', 1, 1), "
+            "('young:done', 'r', '0', 1, 'done', 5000, 5000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check("resolved effects pruned by age", prune_resolved_effects(db, 1000, 10) == 1)
+    var left = load_effect_rows_for_actor(db, String("r"))
+    t.check("intent effect kept", len(left) == 2)
+    t.check("young resolved effect kept", left[1][0] == "young:done")
+
+    _ = db.query(
+        String("DROP SCHEMA IF EXISTS retention_audit_test CASCADE"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("CREATE SCHEMA retention_audit_test"), List[DbValue](), 5000
+    )
+    _ = db.query(
+        String(
+            "CREATE TABLE retention_audit_test.mx_txn("
+            "id TEXT PRIMARY KEY, committed_at TIMESTAMPTZ NOT NULL)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO retention_audit_test.mx_txn(id, committed_at) VALUES "
+            "('old', now() - interval '8 days'), "
+            "('young', now()), "
+            "('seed:old', now() - interval '8 days')"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "txn rows pruned in one schema",
+        prune_txn_in_schema(db, String("retention_audit_test"), 7) == 1,
+    )
+    var txn_left = db.query(
+        String("SELECT id FROM retention_audit_test.mx_txn ORDER BY id"),
+        List[DbValue](),
+        5000,
+    )
+    t.check("txn young row kept", len(txn_left.rows) == 2)
+    t.check("txn seed row kept", txn_left.rows[0][0].text == "seed:old")
+    _ = db.query(
+        String("DROP SCHEMA retention_audit_test CASCADE"), List[DbValue](), 5000
+    )
 
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")
     if t.failed > 0:

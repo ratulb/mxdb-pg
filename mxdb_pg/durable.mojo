@@ -871,6 +871,80 @@ def prune_inbox[D: DBStore & Movable & Deinitable](
     return len(result.rows)
 
 
+def prune_replies[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete stored replies older than the cutoff, oldest first, batched."""
+    var params = List[DbValue]()
+    params.append(_num(older_than_ms))
+    params.append(_num(limit))
+    var result = store.query(
+        String(
+            "DELETE FROM mx_replies WHERE corr IN ("
+            "SELECT corr FROM mx_replies WHERE created_ms < $1 "
+            "ORDER BY created_ms LIMIT $2) RETURNING corr"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows)
+
+
+def prune_resolved_effects[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete completed effects older than the cutoff; intents are kept.
+
+    An `intent` without a completion is an unresolved crash window that needs
+    an operator (by design, fail closed), so only terminal rows are pruned.
+    """
+    var params = List[DbValue]()
+    params.append(_num(older_than_ms))
+    params.append(_num(limit))
+    var result = store.query(
+        String(
+            "DELETE FROM mx_effects WHERE effect_id IN ("
+            "SELECT effect_id FROM mx_effects "
+            "WHERE status IN ('done', 'expired', 'fault') "
+            "AND COALESCE(updated_ms, created_ms) < $1 "
+            "ORDER BY COALESCE(updated_ms, created_ms) LIMIT $2) "
+            "RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows)
+
+
+def prune_txn_in_schema[D: DBStore & Movable & Deinitable](
+    mut store: D, pg_schema: String, retention_days: Int
+) raises -> Int:
+    """Prune `mx_txn` in one service schema; seed rows are exempt.
+
+    The host runs this on its maintenance tick because `mx_txn` lives in the
+    service's Postgres namespace, not the host namespace.
+    """
+    var days = retention_days
+    if days < 1:
+        days = 1
+    var params = List[DbValue]()
+    params.append(_txt(String(days)))
+    var name = String("\"") + pg_schema.replace(String("\""), String("\"\"")) + String("\"")
+    var result = store.query(
+        String(
+            "DELETE FROM "
+            + name
+            + String(
+                ".mx_txn WHERE \"committed_at\" < now() - ($1::text || ' days')::interval "
+                "AND \"id\" NOT LIKE 'seed:%' RETURNING \"id\""
+            )
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows)
+
+
 def record_effect_result[D: DBStore & Movable & Deinitable](
     mut store: D,
     effect_id: String,

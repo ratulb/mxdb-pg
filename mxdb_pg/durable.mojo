@@ -568,6 +568,29 @@ def load_inbox_corr[D: DBStore & Movable & Deinitable](
     return Optional[String](result.rows[0][0].text)
 
 
+def load_inbox_row[D: DBStore & Movable & Deinitable](
+    mut store: D, msg_id: String
+) raises -> Optional[List[String]]:
+    """One inbox row: status, peer_node, sender, receiver, body, corr, kind, in_reply_to."""
+    var result = store.query(
+        String(
+            "SELECT status, peer_node, sender, receiver, body, corr, kind, in_reply_to "
+            "FROM mx_inbox WHERE msg_id = $1"
+        ),
+        _params1(msg_id),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return Optional[List[String]]()
+    var out = List[String]()
+    for i in range(len(result.rows[0])):
+        if result.rows[0][i].is_null:
+            out.append(String())
+        else:
+            out.append(result.rows[0][i].text.copy())
+    return Optional[List[String]](out^)
+
+
 def load_inbox_by_seq[D: DBStore & Movable & Deinitable](
     mut store: D, peer_node: String, sender: String, receiver: String, seq: Int
 ) raises -> Optional[List[String]]:
@@ -927,6 +950,30 @@ def record_waiter_intent[D: DBStore & Movable & Deinitable](
         MX_DB_TIMEOUT_MS,
     )
     return len(result.rows) > 0
+
+
+def load_effect_rows_for_actor[D: DBStore & Movable & Deinitable](
+    mut store: D, actor: String
+) raises -> List[List[String]]:
+    """Effect rows for one actor: effect_id, status, result (nulls as empty)."""
+    var result = store.query(
+        String(
+            "SELECT effect_id, status, result FROM mx_effects "
+            "WHERE actor = $1 ORDER BY effect_id"
+        ),
+        _params1(actor),
+        MX_DB_TIMEOUT_MS,
+    )
+    var rows = List[List[String]]()
+    for row in result.rows:
+        var out = List[String]()
+        for value in row:
+            if value.is_null:
+                out.append(String())
+            else:
+                out.append(value.text.copy())
+        rows.append(out^)
+    return rows^
 
 
 def load_effect[D: DBStore & Movable & Deinitable](

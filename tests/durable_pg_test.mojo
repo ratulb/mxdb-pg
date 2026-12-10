@@ -12,6 +12,8 @@ from mxdb_pg.durable import (
     init_durable_schema,
     list_dead_letters,
     load_effect,
+    load_effect_rows_for_actor,
+    load_inbox_row,
     record_dead_letter,
     record_waiter_intent,
     set_expired_result,
@@ -201,6 +203,41 @@ def main() raises:
     except:
         rejected = True
     t.check("dead letter limit rejected", rejected)
+
+    _ = db.query(
+        String("DROP TABLE IF EXISTS mx_inbox"), List[DbValue](), 5000
+    )
+    init_durable_schema(db)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_inbox(msg_id, peer_node, body, status, corr, "
+            "received_ms, sender, receiver, seq, kind, in_reply_to) "
+            "VALUES ('in:node-a:m1', 'node-a', '<message id=\"m1\"/>', "
+            "'processing', 'c1', 1, 'sender', 'caller', 1, 'ask', 'req1')"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    var inbox = load_inbox_row(db, String("in:node-a:m1"))
+    if inbox:
+        t.check("inbox row found", True)
+        var fields = inbox.take()
+        t.check("inbox status", fields[0] == "processing")
+        t.check("inbox peer", fields[1] == "node-a")
+        t.check("inbox body", fields[4] == "<message id=\"m1\"/>")
+        t.check("inbox kind", fields[6] == "ask")
+    else:
+        t.check("inbox row found", False)
+    var missing = load_inbox_row(db, String("in:node-a:nope"))
+    var missing_row = False
+    if missing:
+        missing_row = True
+    t.check("missing inbox row", not missing_row)
+    var effect_rows = load_effect_rows_for_actor(db, String("actor"))
+    t.check("effect rows for actor", len(effect_rows) == 2)
+    t.check("effect rows ordered", effect_rows[0][0] == "n1:req1")
+    t.check("effect row status", effect_rows[0][1] == "expired")
+    t.check("effect row result", effect_rows[1][2] == "reply")
 
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")
     if t.failed > 0:

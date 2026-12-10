@@ -1,6 +1,6 @@
 from mozz import fuzz, FuzzConfig
 
-from src.statement_cache import StatementCache
+from mxdb_pg.statement_cache import StatementCache
 
 
 def _assert(ok: Bool, message: String) raises:

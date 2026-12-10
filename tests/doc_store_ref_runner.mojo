@@ -2,7 +2,7 @@ from std.collections import List
 from std.os import getenv
 from std.sys import argv
 
-from src.ddl import generate_ddl
+from mxdb_pg.ddl import generate_ddl
 from mxpersist.db_store import DbValue
 from mxpersist.doc_store import (
     DOC_PUT,
@@ -17,11 +17,11 @@ from mxpersist.doc_store import (
 from mxtree import XMLform
 from mxpersist import Schema, parse_schema
 
-from src.db_store import PostgresDB
-from src.doc_store import PostgresDocStore
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.doc_store import PostgresDocStore
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
 
 comptime REF_SCHEMA = "__REF_SCHEMA__"
 

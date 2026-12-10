@@ -1,6 +1,6 @@
-from src.ports import Wire
-from src.pg_wire import PgClient, PgResult, PgValue
-from src.session_state import (
+from mxdb_pg.ports import Wire
+from mxdb_pg.pg_wire import PgClient, PgResult, PgValue
+from mxdb_pg.session_state import (
     SESSION_IDLE,
     SESSION_IN_USE,
     TX_IDLE,

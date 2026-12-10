@@ -18,7 +18,7 @@
 - `mxdb-pg`: Postgres wire protocol, TCP/TLS transport via flare, SCRAM, typed-table OID codecs, results, pooling.
 - `mxcore`: actors, XML workflows, scheduler, service endpoints, remoting semantics.
 - XML → schema/typed-table generation is owned outside the driver; `mxdb-pg` consumes generated type/OID metadata.
-- `src/ports.mojo` is a flare-free contract reference: `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract. Flare imports must stay in a single adapter file.
+- `mxdb_pg/ports.mojo` is a flare-free contract reference: `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract. Flare imports must stay in a single adapter file.
 
 ## Flare source audit corrections
 
@@ -46,10 +46,10 @@ Design direction:
 
 - `tools/remote_sim.py 300` passes in `mxdb-pg`.
 - N0–N14 PASS (2026-11-30): `pixi run n-all` runs the full dependency/transport/auth/testing/wire/typed-table/schema-metadata/extended-query/pooling/statement-cache gate against flare fork SHA `ab2a3dfa7acfa2c61031e4b67d4a5dee058f6da0` and Mojo `==1.2.0`.
-- First driver slice is in place: `src/scram.mojo` is pure Mojo; `src/net_flare.mojo` is the only production file importing flare; `src/pg_wire.mojo` owns framing, SCRAM auth, simple/extended/cached query pipelines, and RowDescription OIDs behind `Wire`; `src/pool.mojo` owns bounded leases and reset-on-return.
+- First driver slice is in place: `mxdb_pg/scram.mojo` is pure Mojo; `mxdb_pg/net_flare.mojo` is the only production file importing flare; `mxdb_pg/pg_wire.mojo` owns framing, SCRAM auth, simple/extended/cached query pipelines, and RowDescription OIDs behind `Wire`; `mxdb_pg/pool.mojo` owns bounded leases and reset-on-return.
 - Wire-to-String conversions validate UTF-8 and fail closed with sanitized errors.
-- `src/typed_table.mojo` defines the driver-side schema contract consumed from generated metadata: `ColumnMeta{name, oid, nullable}` plus strict OID codecs and typed result rows.
-- `src/schema_meta.mojo` consumes mojobox `Ddl.columns` lines (`table.column:type:notnull|null`) without depending on mojobox; generated `order.answer:integer:notnull` metadata now feeds `query_typed` end to end in N9.
+- `mxdb_pg/typed_table.mojo` defines the driver-side schema contract consumed from generated metadata: `ColumnMeta{name, oid, nullable}` plus strict OID codecs and typed result rows.
+- `mxdb_pg/schema_meta.mojo` consumes mojobox `Ddl.columns` lines (`table.column:type:notnull|null`) without depending on mojobox; generated `order.answer:integer:notnull` metadata now feeds `query_typed` end to end in N9.
 - Extended queries pipeline `Parse`, `Bind`, `Describe`, and `Execute` with one trailing `Sync`; unnamed statement/portal keep each call independent until statement caching is added.
 - Pooling tracks `ReadyForQuery` status (`I`/`T`/`E`), refuses to reuse failed slots, and issues `ROLLBACK` before returning a slot left in a transaction. Pool access stays behind the command/completion boundary; mxcore scheduler access is still indirect.
 - Statement caching is per connection and bounded: first use sends named `Parse`, reuse sends `Bind`/`Describe`/`Execute`/`Sync`, eviction sends `Close` with the replacement pipeline, and server errors invalidate the SQL entry for re-parse.
@@ -67,7 +67,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
 
 # Document store (2026-12-02)
 
-- `src/doc_store.mojo` adds `PostgresDocStore[D]` over the mojobox `DocStore`
+- `mxdb_pg/doc_store.mojo` adds `PostgresDocStore[D]` over the mojobox `DocStore`
   trait. It binds one resolved namespace (`<service>_<dbschema>`) plus a
   `Schema`, derives table/key metadata with the same `pg_name`/`quote_ident`
   rules as `generate_ddl`, and rejects a mismatched dbschema or undeclared
@@ -78,7 +78,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   `referrers` over single-link columns or `EXISTS` against `<doc>__<member>` /
   `<doc>__<list>__<member>` link tables. `next` is omitted when `more=false`;
   one oversized document faults `limit`.
-- `src/db_faults.mojo` maps `postgres[STATE]: detail` to `native/<subcode>`:
+- `mxdb_pg/db_faults.mojo` maps `postgres[STATE]: detail` to `native/<subcode>`:
   `23xxx` -> `integrity`, `08xxx`/`40001`/`40P01`/`57014`/`55P03` ->
   `transient`, everything else -> `native`. `pg_wire` now preserves SQLSTATE
   in error text.
@@ -111,7 +111,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
 
 # Step 4 seed/migration/collision (mxcore DESIGN 19.16 step 4)
 
-- `src/db_boot.mojo`: `migrate_db_schema` (two-phase phase A, `--migrate-only`
+- `mxdb_pg/db_boot.mojo`: `migrate_db_schema` (two-phase phase A, `--migrate-only`
   semantics: advisory-locked single txn, create-if-empty + match-or-reject,
   no auto-drop, destructive refused, `mx_meta` match, no activation),
   `migration_plan` (pure `mojobox::plan_migration` dry-run; additive

@@ -11,10 +11,10 @@ from flare.tls._server_ffi import (
 )
 from flare.utils import SIGKILL, exit, fork, kill, usleep, waitpid
 
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig, PgValue
-from src.schema_meta import columns_for_table
-from src.typed_table import OID_INT4, ColumnMeta, TypedValue, decode_typed_rows
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig, PgValue
+from mxdb_pg.schema_meta import columns_for_table
+from mxdb_pg.typed_table import OID_INT4, ColumnMeta, TypedValue, decode_typed_rows
 
 
 comptime _CRT: String = "spikes/certs/server.crt"

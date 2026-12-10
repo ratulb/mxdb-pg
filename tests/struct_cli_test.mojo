@@ -2,7 +2,7 @@ from std.collections import List
 from std.subprocess import run
 from std.testing import assert_true
 
-from src.struct_cli import run_cli
+from mxdb_pg.struct_cli import run_cli
 
 
 def _args(

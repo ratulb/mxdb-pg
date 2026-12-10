@@ -1,5 +1,5 @@
-from src.ports import Wire
-from src.pg_wire import PgClient, PgResult, PgValue
+from mxdb_pg.ports import Wire
+from mxdb_pg.pg_wire import PgClient, PgResult, PgValue
 
 
 comptime OID_BOOL = 16

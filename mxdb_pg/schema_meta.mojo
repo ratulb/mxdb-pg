@@ -1,4 +1,4 @@
-from src.typed_table import OID_INT4, OID_INT8, OID_TEXT, ColumnMeta
+from mxdb_pg.typed_table import OID_INT4, OID_INT8, OID_TEXT, ColumnMeta
 
 
 comptime MAX_COLUMNS = 512

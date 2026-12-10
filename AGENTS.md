@@ -1,7 +1,7 @@
 <!-- VISION_ALIGNMENT:BEGIN -->
 ## Vision alignment (read first)
 
-**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` Postgres implements `mxpersist.DocStore`/`DBStore`/`DurableStore`; `mx_meta`,`mx_txn`,`mx_log`,`mx_lease`,`mx_seed`,`apply_seed`,`migration`,`readiness`,`src.durable`,`mxhost`,`mxrun`; `mxdb-mongo`; `mojobox` XML/JSON only + `mxpersist`.**
+**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` Postgres implements `mxpersist.DocStore`/`DBStore`/`DurableStore`; `mx_meta`,`mx_txn`,`mx_log`,`mx_lease`,`mx_seed`,`apply_seed`,`migration`,`readiness`,`mxdb_pg.durable`,`mxhost`,`mxrun`; `mxdb-mongo`; `mojobox` XML/JSON only + `mxpersist`.**
 <!-- VISION_ALIGNMENT:END -->
 
 # AGENTS.md (mxdb-pg)
@@ -11,8 +11,8 @@
 ## Boundaries
 
 - Flare changes belong in the flare fork: patch there, add tests, push a branch, and open an upstream PR to `ehsanmok/flare`. This repo only consumes a pinned flare commit/tag.
-- `src/ports.mojo` is flare-free. `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract reference.
-- Flare imports are confined to one adapter file, `src/net_flare.mojo` (or the per-package equivalent). Enforce: no `import flare` anywhere else.
+- `mxdb_pg/ports.mojo` is flare-free. `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract reference.
+- Flare imports are confined to one adapter file, `mxdb_pg/net_flare.mojo` (or the per-package equivalent). Enforce: no `import flare` anywhere else.
 - Postgres wire codecs are sans-I/O: no flare/network imports in codec modules. Use caller-owned `List[UInt8]` output buffers and bounded state.
 - XML → schema/typed-table generation is owned elsewhere. The driver consumes generated type/OID metadata; it does not interpret XML.
 - The mxcore scheduler is an in-process struct, not a thread. Network code must not spawn, own, or directly mutate it; handlers enqueue commands and an mxcore-owned pump drives the struct.

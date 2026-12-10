@@ -1,6 +1,6 @@
 from mozz import fuzz, FuzzConfig
 
-from src.pg_wire import (
+from mxdb_pg.pg_wire import (
     PgValue,
     encode_cached_execute,
     encode_cached_query,

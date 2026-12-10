@@ -1,6 +1,6 @@
 from mozz import fuzz, FuzzConfig
 
-from src.schema_meta import columns_for_table
+from mxdb_pg.schema_meta import columns_for_table
 
 
 def _assert(ok: Bool, message: String) raises:

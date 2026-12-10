@@ -3,7 +3,7 @@ from std.testing import assert_equal, assert_true
 
 from mxpersist.db_store import DBStore, DbResult, DbValue
 
-from src.durable import (
+from mxdb_pg.durable import (
     advance_inbox_water,
     allocate_pair_seq,
     check_durable_schema,

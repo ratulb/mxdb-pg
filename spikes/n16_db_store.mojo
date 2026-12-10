@@ -1,9 +1,9 @@
 from mxpersist.db_store_contract import run_db_contract
 
-from src.ports import Wire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
-from src.session_state import TX_IDLE, TX_OPEN
+from mxdb_pg.ports import Wire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
+from mxdb_pg.session_state import TX_IDLE, TX_OPEN
 
 
 struct ScriptWire(Movable, Wire):
@@ -212,7 +212,7 @@ def _script() -> List[UInt8]:
 
 
 def test_postgres_db_store_contract() raises:
-    from src.db_store import PostgresDB
+    from mxdb_pg.db_store import PostgresDB
 
     var wire = ScriptWire(_script())
     var client = PgClient[ScriptWire](wire^, 1000, 8)

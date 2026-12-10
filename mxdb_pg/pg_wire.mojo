@@ -1,8 +1,8 @@
 from std.os import getenv
 from std.sys import exit
 
-from src.ports import Wire
-from src.statement_cache import MAX_STATEMENTS, StatementCache
+from mxdb_pg.ports import Wire
+from mxdb_pg.statement_cache import MAX_STATEMENTS, StatementCache
 from flare.pg.scram import ScramClient
 from flare.pg.wire import (
     PgParams,

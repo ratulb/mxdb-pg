@@ -1,7 +1,7 @@
 from std.collections import List
-from src.ddl import generate_ddl, resolve_pg_schema
+from mxdb_pg.ddl import generate_ddl, resolve_pg_schema
 from mxpersist.db_store import DBStore, DbResult, DbValue
-from src.db_boot import boot_db_schema
+from mxdb_pg.db_boot import boot_db_schema
 
 from mxpersist import parse_schema, catalog_text, GENERATOR_VERSION
 struct Tally(Movable):

@@ -29,12 +29,12 @@ fault-tolerant and reproducible.
 `LeaseStore`, plus DDL and boot. It is built on `mxpersist` for the contracts
 and [`mxtree`](https://github.com/ratulb/mxtree) for XML primitives.
 
-The Mojo package is named `src`, so imports look like:
+The Mojo package is named `mxdb_pg`, so imports look like:
 
 ```mojo
-from src.db_store import PostgresDB
-from src.doc_store import PostgresDocStore
-from src.net_flare import FlareWire
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.doc_store import PostgresDocStore
+from mxdb_pg.net_flare import FlareWire
 ```
 
 ## Install
@@ -66,10 +66,10 @@ from std.collections import List
 
 from mxpersist.db_store import DbValue
 
-from src.db_store import PostgresDB
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
 
 
 def open_db() raises -> PostgresDB[FlareWire]:
@@ -108,10 +108,10 @@ argument) enables certificate verification.
 
 | Piece | File |
 |---|---|
-| `Wire` contract (`read_some`, `write_all`, `upgrade_tls`, `close`) | `src/ports.mojo` |
-| the only network adapter (`FlareWire`) | `src/net_flare.mojo` |
-| framing, startup, auth, query pipelines, `PgClient` | `src/pg_wire.mojo` |
-| SHA-256, HMAC-SHA-256, PBKDF2, base64, SCRAM client | `src/scram.mojo` |
+| `Wire` contract (`read_some`, `write_all`, `upgrade_tls`, `close`) | `mxdb_pg/ports.mojo` |
+| the only network adapter (`FlareWire`) | `mxdb_pg/net_flare.mojo` |
+| framing, startup, auth, query pipelines, `PgClient` | `mxdb_pg/pg_wire.mojo` |
+| SHA-256, HMAC-SHA-256, PBKDF2, base64, SCRAM client | `mxdb_pg/scram.mojo` |
 
 `PgClient` handles `SSLRequest`, startup, SASL/SCRAM-SHA-256, error messages,
 `ReadyForQuery`, simple queries, pipelined extended queries
@@ -122,13 +122,13 @@ sanitized errors.
 
 ### Typed rows
 
-`src/typed_table.mojo` defines `ColumnMeta{name, oid, nullable}` and strict OID
+`mxdb_pg/typed_table.mojo` defines `ColumnMeta{name, oid, nullable}` and strict OID
 codecs for bool, int2/int4/int8, float4/float8, text/varchar/bpchar, bytea,
 uuid, and NULL. `decode_typed_rows` validates the result's field names, OIDs
 and arity before decoding a row; `query_typed` runs a simple query and decodes
 it.
 
-`src/schema_meta.mojo` turns generated catalog lines
+`mxdb_pg/schema_meta.mojo` turns generated catalog lines
 (`table.column:type:notnull|null`) into that metadata without depending on the
 generator:
 
@@ -138,20 +138,20 @@ var meta = columns_for_table(Span[String](ddl.columns), "customer")
 
 ### Pooling and statement cache
 
-`src/pool.mojo` is a bounded pool (`1..64` slots) of `PgClient`s. A slot is
+`mxdb_pg/pool.mojo` is a bounded pool (`1..64` slots) of `PgClient`s. A slot is
 leased for a transaction or statement, tracks `ReadyForQuery` state
-(`src/session_state.mojo`), is reset with `ROLLBACK` before reuse if left in a
+(`mxdb_pg/session_state.mojo`), is reset with `ROLLBACK` before reuse if left in a
 transaction, and is retired on failure (`recover_failed`). `PostgresDB` holds
 one lease across `BEGIN ... COMMIT`.
 
-`src/statement_cache.mojo` keeps up to 64 named prepared statements per
+`mxdb_pg/statement_cache.mojo` keeps up to 64 named prepared statements per
 connection: first use sends `Parse`, reuse sends `Bind`/`Describe`/`Execute`,
 eviction sends `Close` with the replacement pipeline, and a server error
 invalidates the entry so it is re-parsed.
 
 ### DBStore
 
-`PostgresDB[W]` (`src/db_store.mojo`) implements `mxpersist.DBStore` over the
+`PostgresDB[W]` (`mxdb_pg/db_store.mojo`) implements `mxpersist.DBStore` over the
 pool: `query(sql, params, timeout_ms) -> DbResult`. Parameters and results are
 text `DbValue`s (`is_null`, `text`). Postgres errors become `DbError` with a
 SQLSTATE-mapped subcode (see [Fault mapping](#fault-mapping)).
@@ -161,7 +161,7 @@ The shared backend conformance suite from `mxpersist` runs against it in
 
 ### DocStore
 
-`PostgresDocStore[D]` (`src/doc_store.mojo`) implements `mxpersist.DocStore`
+`PostgresDocStore[D]` (`mxdb_pg/doc_store.mojo`) implements `mxpersist.DocStore`
 over one resolved namespace (`<service>_<dbschema>`) and a `Schema`:
 
 - `get` - revision plus the parsed `mx_body`;
@@ -181,11 +181,11 @@ Bodies are canonical XML (`mx_body text`) at this contract level.
 
 ### DDL
 
-`src/ddl.mojo` generates PostgreSQL DDL from a `Schema` with no I/O:
+`mxdb_pg/ddl.mojo` generates PostgreSQL DDL from a `Schema` with no I/O:
 
 ```mojo
 from mxpersist import parse_schema
-from src.ddl import generate_ddl, resolve_pg_schema
+from mxdb_pg.ddl import generate_ddl, resolve_pg_schema
 
 var schema = parse_schema(schema_text)
 var pg = resolve_pg_schema("shop", "orders")   # shop_orders
@@ -205,7 +205,7 @@ service namespace also gets `mx_meta`, `mx_log`, `mx_txn`, and `mx_lease`.
 
 ### Boot, migration, seeds
 
-`src/db_boot.mojo` owns the schema lifecycle:
+`mxdb_pg/db_boot.mojo` owns the schema lifecycle:
 
 - `boot_db_schema(db, service, schema)` - create-if-empty or match-or-reject,
   under an advisory lock; returns `created` or `verified`;
@@ -224,13 +224,13 @@ service namespace also gets `mx_meta`, `mx_log`, `mx_txn`, and `mx_lease`.
 
 ### Durable helpers
 
-`src/durable.mojo` owns the host durability tables and their helpers:
+`mxdb_pg/durable.mojo` owns the host durability tables and their helpers:
 `mx_meta`, `mx_node_ids`, `mx_outbox`, `mx_inbox`, `mx_effects`,
 `mx_instances`, `mx_replies`, `mx_dead_letters`, `mx_restart_counts`, and
 `mx_lease`.
 
 ```mojo
-from src.durable import check_durable_schema, init_durable_schema
+from mxdb_pg.durable import check_durable_schema, init_durable_schema
 
 init_durable_schema(db)   # DDL + session settings + schema version
 check_durable_schema(db)  # verify the installed version
@@ -242,12 +242,12 @@ replies, and restart counters.
 
 ### Lease store
 
-`PostgresLeaseStore[D]` (`src/lease.mojo`) implements `mxpersist.LeaseStore`:
+`PostgresLeaseStore[D]` (`mxdb_pg/lease.mojo`) implements `mxpersist.LeaseStore`:
 renewable per-instance leases whose times come from the database clock and
 whose renew/release are fenced by an epoch that increments on re-acquire.
 
 ```mojo
-from src.lease import PostgresLeaseStore
+from mxdb_pg.lease import PostgresLeaseStore
 
 var leases = PostgresLeaseStore[PostgresDB[FlareWire]](db^)
 var row = leases.acquire("node:shop:http://node-a", "node-a", "shop", "http://node-a", 15000)
@@ -257,13 +257,13 @@ leases.release(row.instance, row.epoch)
 
 ### Fault mapping
 
-`src/db_faults.mojo` maps `postgres[STATE]: detail` to workflow faults:
+`mxdb_pg/db_faults.mojo` maps `postgres[STATE]: detail` to workflow faults:
 `23xxx` -> `native`/`integrity`, `08xxx`, `40001`, `40P01`, `57014`, `55P03`
 -> `native`/`transient`, everything else -> `native`.
 
 ## Struct DDL CLI
 
-`src/struct_cli.mojo` and `tools/struct_ddl.mojo` reflect a `mxpersist`
+`mxdb_pg/struct_cli.mojo` and `tools/struct_ddl.mojo` reflect a `mxpersist`
 `Persistable` struct and emit its schema or DDL. Reflection is compile-time
 only, so the CLI writes a small harness under `build/`, compiles and runs it
 with `mojo run`, and parses the descriptor output.
@@ -326,14 +326,14 @@ is torn and recovery/replay must settle exactly once.
 
 | Path | Contents |
 |---|---|
-| `src/` | the driver package (see the module table below) |
+| `mxdb_pg/` | the driver package (see the module table below) |
 | `tests/` | fake-backend unit tests, real-Postgres integration tests, crash workers, fixtures |
 | `spikes/` | standalone N0-N14 plus N16/N17 proofs (one file each) |
 | `fuzz/` | mozz fuzz harnesses |
 | `docs/` | vision, networking spike/discussion/decision records, remote-actor protocol |
 | `tools/` | `struct_ddl.mojo` CLI entry and `remote_sim.py` |
 
-`src/` modules: `ports` (Wire), `net_flare` (network adapter), `pg_wire`
+`mxdb_pg/` modules: `ports` (Wire), `net_flare` (network adapter), `pg_wire`
 (protocol client), `scram` (crypto), `typed_table` (OID codecs),
 `schema_meta` (catalog lines to column metadata), `pool`, `session_state`,
 `statement_cache`, `db_store`, `doc_store`, `ddl`, `db_boot`, `durable`,
@@ -341,7 +341,7 @@ is torn and recovery/replay must settle exactly once.
 
 ## Boundaries and conventions
 
-- network imports live only in `src/net_flare.mojo`; codecs are sans-I/O and
+- network imports live only in `mxdb_pg/net_flare.mojo`; codecs are sans-I/O and
   use caller-owned buffers.
 - The scheduler is an in-process struct. Network code never spawns, owns, or
   mutates it; handlers enqueue commands and an owned pump drives it.

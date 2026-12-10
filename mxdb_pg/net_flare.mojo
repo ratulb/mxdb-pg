@@ -2,7 +2,7 @@ from flare.crypto import random_bytes
 from flare.tcp import TcpStream
 from flare.tls import TlsConfig, TlsStream
 
-from src.ports import Wire
+from mxdb_pg.ports import Wire
 from flare.crypto.base64 import base64_encode
 
 

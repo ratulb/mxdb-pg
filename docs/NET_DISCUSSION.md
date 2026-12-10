@@ -132,7 +132,7 @@ Batching comes later, once throughput matters.
 What's in the pack
 docs/REMOTE_ACTORS.md: the status-code table, retry rules and invariants.
 docs/NET_SPIKES.md: N0–N7, each with where to look in flare, what a pass looks like, and the fallback if it fails.
-src/ports.mojo: the HttpOut and Wire traits, with no flare import.
+mxdb_pg/ports.mojo: the HttpOut and Wire traits, with no flare import.
 tools/remote_sim.py: run python3 tools/remote_sim.py 300.
 Next step
 

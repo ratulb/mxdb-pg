@@ -16,7 +16,7 @@ from mxtree.xmlform import Limits, data_limits
 from mxpersist.fault import fault, fault_code
 from .ddl import pg_name, quote_ident
 from mxpersist.db_store import DBStore, DbResult, DbValue, DbError
-from src.db_faults import map_pg_error, sqlstate_of, subcode_of
+from mxdb_pg.db_faults import map_pg_error, sqlstate_of, subcode_of
 from mxpersist.doc_store import (
     DOC_DEL,
     DOC_PUT,

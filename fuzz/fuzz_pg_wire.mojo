@@ -1,6 +1,6 @@
 from mozz import fuzz, FuzzConfig
 
-from src.pg_wire import (
+from mxdb_pg.pg_wire import (
     _be16,
     _be32,
     _framed,

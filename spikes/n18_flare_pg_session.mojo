@@ -1,5 +1,5 @@
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig, PgValue
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig, PgValue
 
 from flare.pg.session import PgResult, PgSession, ST_IDLE, ST_TLS_HS
 from flare.pg.wire import PgParams

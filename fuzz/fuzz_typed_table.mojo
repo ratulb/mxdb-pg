@@ -1,7 +1,7 @@
 from mozz import fuzz, FuzzConfig
 
-from src.pg_wire import PgResult, PgValue
-from src.typed_table import (
+from mxdb_pg.pg_wire import PgResult, PgValue
+from mxdb_pg.typed_table import (
     OID_BOOL,
     OID_BYTEA,
     OID_FLOAT4,

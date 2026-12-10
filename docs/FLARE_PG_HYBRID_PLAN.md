@@ -13,10 +13,10 @@ Status: in progress. Branch: `flare-pg-hybrid`.
   TLS, per-worker pools, Lean-modelled session/pool, ~8.6k lines of tests).
   It was added after `v0.13.1`, so no release tag contains it; the rev used
   here is upstream `main` `bbabd5471a94bb2ae3287895b58828bafe9f6c1c`.
-- `mxdb-pg` owns a driver: `src/ports.mojo` (`Wire`), `src/net_flare.mojo`
-  (only production flare import), `src/pg_wire.mojo`, `src/scram.mojo`,
-  `src/pool.mojo` (leases, reset-on-return, `BEGIN..COMMIT` pinning driven by
-  `src/db_store.mojo`).
+- `mxdb-pg` owns a driver: `mxdb_pg/ports.mojo` (`Wire`), `mxdb_pg/net_flare.mojo`
+  (only production flare import), `mxdb_pg/pg_wire.mojo`, `mxdb_pg/scram.mojo`,
+  `mxdb_pg/pool.mojo` (leases, reset-on-return, `BEGIN..COMMIT` pinning driven by
+  `mxdb_pg/db_store.mojo`).
 - Key gap: upstream `PgPool` has no public checkout/pin; it ends any open
   transaction before reusing a connection ("no call ever inherits another
   call's transaction", flare `docs/features.md`). Our multi-statement
@@ -29,7 +29,7 @@ Hybrid adoption, staged:
 1. Adopt upstream's sans-I/O wire codec, SCRAM, and session state machine
    (`flare.pg.wire` / `session` / `scram`) under our `Wire`, pool/lease, and
    transaction pinning.
-2. Keep `src/ports.mojo`, `src/pool.mojo`, `src/db_store.mojo` semantics.
+2. Keep `mxdb_pg/ports.mojo`, `mxdb_pg/pool.mojo`, `mxdb_pg/db_store.mojo` semantics.
 3. Full switch to `PgPool` only if upstream adds a pinned-session/checkout
    API (would be pursued via the fork as an upstream PR).
 4. Fork cleanup (move/archive docs, repoint pins, delete `flare_vision`,
@@ -48,9 +48,9 @@ Hybrid adoption, staged:
 
 ## Phase 2 - hybrid adoption
 
-- Rewrite `src/pg_wire.mojo` internals to delegate encoding/decoding and auth
+- Rewrite `mxdb_pg/pg_wire.mojo` internals to delegate encoding/decoding and auth
   to `flare.pg`, keeping `PgClient`'s public surface (used by
-  `src/pool.mojo`, `src/typed_table.mojo`, `src/struct_cli.mojo`).
+  `mxdb_pg/pool.mojo`, `mxdb_pg/typed_table.mojo`, `mxdb_pg/struct_cli.mojo`).
 - Move `MX_CRASH_*` hooks out of protocol code into our adapter around
   `feed`.
 - Map the statement cache onto `PgSession`'s statement-index API.
@@ -75,23 +75,23 @@ Hybrid adoption, staged:
      `reusable()` (idle and `ReadyForQuery` status `'I'`), so `BEGIN` followed
      by any statement is refused. This is deliberate pool hygiene upstream
      ("no call ever inherits another call's transaction") and breaks the
-     `BEGIN..COMMIT` pinning in `src/db_store.mojo`.
+     `BEGIN..COMMIT` pinning in `mxdb_pg/db_store.mojo`.
   2. Extended query only: there is no simple-query (`'Q'`) encoder in
      `flare.pg.wire`; `mxdb-pg` uses simple query for `BEGIN`/`COMMIT`/
      `ROLLBACK`.
   3. `decode_row_description` does not expose type OIDs, which
-     `src/typed_table.mojo` validates against generated `ColumnMeta`.
+     `mxdb_pg/typed_table.mojo` validates against generated `ColumnMeta`.
 
 ## Phase 2 findings (gate passed)
 
 - Adopted from upstream (`flare.pg` at `bbabd547...`):
-  - `flare.pg.scram.ScramClient` for SCRAM-SHA-256 (deleted `src/scram.mojo`,
+  - `flare.pg.scram.ScramClient` for SCRAM-SHA-256 (deleted `mxdb_pg/scram.mojo`,
     `fuzz/fuzz_scram.mojo`, `spikes/n8_scram_module.mojo`).
   - `flare.pg.wire` frontend encoders for Parse/Bind/Describe/Execute/Sync and
     SASL initial/response; kept our `Close` encoder (upstream has none) and
     the simple-query encoder.
-- Kept: `src/ports.mojo` (`Wire`), `src/pool.mojo` leases, `BEGIN..COMMIT`
-  pinning in `src/db_store.mojo`, `MX_CRASH_*` hooks, OID-aware row
+- Kept: `mxdb_pg/ports.mojo` (`Wire`), `mxdb_pg/pool.mojo` leases, `BEGIN..COMMIT`
+  pinning in `mxdb_pg/db_store.mojo`, `MX_CRASH_*` hooks, OID-aware row
   description parsing, `PgResult`/`PgValue` public surface.
 - Test fix: PG-backed tests now read `MX_PG_CA` instead of hardcoding an empty
   CA bundle (local PG offers SSL, so the opportunistic TLS upgrade verifies).

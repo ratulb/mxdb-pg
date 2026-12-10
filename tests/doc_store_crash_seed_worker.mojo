@@ -2,12 +2,12 @@ from std.collections import List
 from std.os import getenv
 from std.sys import argv, exit
 from mxpersist.db_store import DbValue
-from src.db_store import PostgresDB
-from src.doc_store import PostgresDocStore
-from src.db_boot import migrate_db_schema
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.doc_store import PostgresDocStore
+from mxdb_pg.db_boot import migrate_db_schema
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
 
 from mxpersist import parse_schema
 def _env_int(n: String, d: String) raises -> Int:

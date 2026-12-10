@@ -3,12 +3,12 @@ from std.collections import List
 from std.os import getenv
 
 from mxpersist.lease import LeaseStore
-from src.db_store import PostgresDB
-from src.durable import init_durable_schema
-from src.lease import PostgresLeaseStore
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.durable import init_durable_schema
+from mxdb_pg.lease import PostgresLeaseStore
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
 
 
 struct Tally:

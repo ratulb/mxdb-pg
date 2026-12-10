@@ -1,7 +1,7 @@
 from std.collections import List
 from std.sys import argv
 
-from src.struct_cli import run_cli
+from mxdb_pg.struct_cli import run_cli
 
 
 def main() raises:

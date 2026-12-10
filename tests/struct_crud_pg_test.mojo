@@ -6,13 +6,13 @@ from mxpersist.doc_store import RefReq
 from mxpersist.struct_schema import Key, Link, Persistable, Row
 from mxpersist.struct_store import delete_struct, get_struct, put_struct
 
-from src.db_store import PostgresDB
-from src.doc_store import PostgresDocStore
-from src.ddl import generate_ddl
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
-from src.struct_cli import run_cli, schema_of
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.doc_store import PostgresDocStore
+from mxdb_pg.ddl import generate_ddl
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
+from mxdb_pg.struct_cli import run_cli, schema_of
 
 
 @fieldwise_init

@@ -1,9 +1,9 @@
 from std.testing import assert_equal, assert_true
 
-from src.ports import Wire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
-from src.session_state import (
+from mxdb_pg.ports import Wire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
+from mxdb_pg.session_state import (
     SESSION_FAILED,
     SESSION_IDLE,
     SESSION_IN_USE,

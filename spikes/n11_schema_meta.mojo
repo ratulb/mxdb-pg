@@ -1,7 +1,7 @@
 from std.testing import assert_equal, assert_true
 
-from src.schema_meta import columns_for_table
-from src.typed_table import OID_INT4, OID_INT8, OID_TEXT
+from mxdb_pg.schema_meta import columns_for_table
+from mxdb_pg.typed_table import OID_INT4, OID_INT8, OID_TEXT
 
 
 def _columns() -> List[String]:

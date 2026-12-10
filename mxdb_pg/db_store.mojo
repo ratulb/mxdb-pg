@@ -1,8 +1,8 @@
 from mxpersist.db_store import DBStore, DbResult, DbValue
 
-from src.pool import ConnectionPool
-from src.ports import Wire
-from src.pg_wire import PgResult, PgValue
+from mxdb_pg.pool import ConnectionPool
+from mxdb_pg.ports import Wire
+from mxdb_pg.pg_wire import PgResult, PgValue
 
 
 struct PostgresDB[W: Wire & Deinitable & Movable](DBStore, Movable):

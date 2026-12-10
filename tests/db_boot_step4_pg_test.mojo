@@ -3,12 +3,12 @@ from std.os import getenv
 
 from mxpersist.db_store import DbValue
 
-from src.db_boot import migrate_db_schema, readiness, migration_plan, apply_seed, _reject_reserved
-from src.db_store import PostgresDB
-from src.doc_store import PostgresDocStore
-from src.net_flare import FlareWire
-from src.pg_wire import PgClient, PgConfig
-from src.pool import ConnectionPool
+from mxdb_pg.db_boot import migrate_db_schema, readiness, migration_plan, apply_seed, _reject_reserved
+from mxdb_pg.db_store import PostgresDB
+from mxdb_pg.doc_store import PostgresDocStore
+from mxdb_pg.net_flare import FlareWire
+from mxdb_pg.pg_wire import PgClient, PgConfig
+from mxdb_pg.pool import ConnectionPool
 
 from mxpersist import parse_schema
 struct Tally(Movable):

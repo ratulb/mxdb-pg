@@ -1,6 +1,6 @@
 from mozz import fuzz, FuzzConfig
 
-from src.session_state import (
+from mxdb_pg.session_state import (
     acquire_slot,
     can_acquire,
     fail_slot,

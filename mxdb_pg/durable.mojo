@@ -57,6 +57,8 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS peer TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS deadline_ms BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS payload_hash TEXT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS attempt BIGINT NOT NULL DEFAULT 0"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS effect_class TEXT"))
     out.append(String("ALTER TABLE mx_instances ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS kind TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS in_reply_to TEXT"))
@@ -133,6 +135,7 @@ def durable_ddl() -> List[String]:
             "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
             "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
             "peer TEXT, deadline_ms BIGINT, payload_hash TEXT, "
+            "attempt BIGINT NOT NULL DEFAULT 0, effect_class TEXT, "
             "created_ms BIGINT NOT NULL, updated_ms BIGINT)"
         )
     )
@@ -1153,10 +1156,12 @@ def load_effect_rows_for_actor[D: DBStore & Movable & Deinitable](
 def load_effect[D: DBStore & Movable & Deinitable](
     mut store: D, effect_id: String
 ) raises -> DbResult:
-    """Read one effect row: status, result, deadline_ms, peer, payload_hash."""
+    """Read one effect row: status, result, deadline_ms, peer, payload_hash,
+    effect_class, attempt."""
     return store.query(
         String(
-            "SELECT status, result, deadline_ms, peer, payload_hash "
+            "SELECT status, result, deadline_ms, peer, payload_hash, "
+            "effect_class, attempt "
             "FROM mx_effects WHERE effect_id = $1"
         ),
         _params1(effect_id),
@@ -1190,6 +1195,31 @@ def complete_effect[D: DBStore & Movable & Deinitable](
         MX_DB_TIMEOUT_MS,
     )
     return len(updated.rows) > 0
+
+
+def claim_effect_retry[D: DBStore & Movable & Deinitable](
+    mut store: D, effect_id: String, now_ms: Int
+) raises -> Bool:
+    """Claim a repeatable effect for a fresh attempt after a crash.
+
+    Only a still-pending intent row of class 'repeatable' can be claimed;
+    the claim bumps the attempt counter and clears any stale result, so
+    first-writer-wins then applies per attempt. Returns False when the row
+    is missing, already terminal, or not repeatable.
+    """
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_num(now_ms))
+    var claimed = store.query(
+        String(
+            "UPDATE mx_effects SET attempt = attempt + 1, result = NULL, "
+            "updated_ms = $2 WHERE effect_id = $1 AND status = 'intent' "
+            "AND effect_class = 'repeatable' RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(claimed.rows) > 0
 
 
 def set_expired_result[D: DBStore & Movable & Deinitable](

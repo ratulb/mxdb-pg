@@ -738,21 +738,52 @@ def advance_inbox_water[D: DBStore & Movable & Deinitable](
         raise e
 
 
-def fill_inbox_gap[D: DBStore & Movable & Deinitable](
+def _body_attr(body: String, name: String) -> String:
+    """One space-prefixed XML attribute value from a serialized envelope.
+
+    The leading space keeps `to="` from matching inside `in-reply-to="`.
+    Actor names are ASCII, so codepoint/byte indexing agrees here.
+    """
+    var parts = body.split(String(" ") + name + String("=\""))
+    if len(parts) < 2:
+        return String()
+    var fields = parts[1].split(String("\""))
+    if len(fields) == 0:
+        return String()
+    return String(fields[0])
+
+
+def _fill_gap_impl[
+    D: DBStore & Movable & Deinitable
+](
     mut store: D,
     peer_node: String,
     sender: String,
     receiver: String,
     now_ms: Int,
     retention_ms: Int,
+    grace_ms: Int,
+    use_evidence: Bool,
 ) raises -> Int:
-    """Advance the low-water mark over a gap older than the retention window.
+    """Advance the low-water mark over a missing seq range.
 
-    A missing seq is only treated as filled when a later inbox row proves the
-    sender moved past it and the oldest such row is older than the retention
-    window: redelivery of the missing message can no longer happen, so waiting
-    would wedge the pair forever. Returns the resulting mark (unchanged when
-    the frontier exists, there is no later row, or the gap is still young).
+    Two triggers, selected by the wrappers:
+
+    - Retention: the oldest later inbox row is older than `retention_ms`.
+      Redelivery of the missing message can no longer happen, so waiting
+      would wedge the pair forever.
+    - Evidence (`use_evidence`): the sender's durable pair counter proves
+      it allocated past the gap (`mx_pair_seq`), and either every missing
+      seq has a dead outbox row for this pair (immediate), or the oldest
+      later row is older than the grace window - the sender's maximum
+      retry span, after which a still-pending row is declared lost.
+      A late delivery after a fill lands at or below the mark and is
+      deduped by the receiver's low-water check, so the stream stays
+      consistent and the sender's ASK compensates on timeout.
+
+    Returns the resulting mark (unchanged when the frontier exists, there
+    is no later row, the gap is still young, or no evidence is available -
+    e.g. split databases without a shared `mx_pair_seq`).
     """
     _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
     try:
@@ -811,22 +842,85 @@ def fill_inbox_gap[D: DBStore & Movable & Deinitable](
         if len(probe.rows) > 0:
             var next_seq = _number(_value(probe, 0, 0))
             var received_ms = _number(_value(probe, 0, 1))
-            if next_seq > low + 1 and received_ms + retention_ms <= now_ms:
-                var update = List[DbValue]()
-                update.append(_txt(peer_node))
-                update.append(_txt(sender))
-                update.append(_txt(receiver))
-                update.append(_num(next_seq - 1))
-                update.append(_num(now_ms))
-                _ = store.query(
-                    String(
-                        "UPDATE mx_inbox_water SET low_water = $4, updated_ms = $5 "
-                        "WHERE peer_node = $1 AND sender = $2 AND receiver = $3"
-                    ),
-                    update,
-                    MX_DB_TIMEOUT_MS,
-                )
-                low = next_seq - 1
+            if next_seq > low + 1:
+                var fill_to = next_seq - 1
+                var do_fill = False
+                if use_evidence:
+                    var pair_row = store.query(
+                        String(
+                            "SELECT next_seq FROM mx_pair_seq "
+                            "WHERE sender = $1 AND receiver = $2"
+                        ),
+                        _params2(sender.copy(), receiver.copy()),
+                        MX_DB_TIMEOUT_MS,
+                    )
+                    var allocated_through = -1
+                    if len(pair_row.rows) == 1 and len(pair_row.rows[0]) == 1:
+                        if not pair_row.rows[0][0].is_null:
+                            allocated_through = (
+                                _number(pair_row.rows[0][0].text) - 1
+                            )
+                    if allocated_through >= 0:
+                        if allocated_through < fill_to:
+                            fill_to = allocated_through
+                        if fill_to > low:
+                            var dead_params = List[DbValue]()
+                            dead_params.append(_num(low))
+                            dead_params.append(_num(fill_to))
+                            var dead_rows = store.query(
+                                String(
+                                    "SELECT seq, status, body FROM mx_outbox "
+                                    "WHERE seq > $1 AND seq <= $2"
+                                ),
+                                dead_params,
+                                MX_DB_TIMEOUT_MS,
+                            )
+                            var dead_all = True
+                            for missing in range(low + 1, fill_to + 1):
+                                var found_dead = False
+                                for r in range(len(dead_rows.rows)):
+                                    if len(dead_rows.rows[r]) < 3:
+                                        continue
+                                    if dead_rows.rows[r][1].text != String("dead"):
+                                        continue
+                                    if _number(dead_rows.rows[r][0].text) != missing:
+                                        continue
+                                    if _body_attr(
+                                        dead_rows.rows[r][2].text.copy(),
+                                        String("from"),
+                                    ) == sender and _body_attr(
+                                        dead_rows.rows[r][2].text.copy(),
+                                        String("to"),
+                                    ) == receiver:
+                                        found_dead = True
+                                        break
+                                if not found_dead:
+                                    dead_all = False
+                                    break
+                            if dead_all:
+                                do_fill = True
+                            elif received_ms + grace_ms <= now_ms:
+                                do_fill = True
+                elif received_ms + retention_ms <= now_ms:
+                    do_fill = True
+                if do_fill and fill_to > low:
+                    var update = List[DbValue]()
+                    update.append(_txt(peer_node))
+                    update.append(_txt(sender))
+                    update.append(_txt(receiver))
+                    update.append(_num(fill_to))
+                    update.append(_num(now_ms))
+                    _ = store.query(
+                        String(
+                            "UPDATE mx_inbox_water SET low_water = $4, "
+                            "updated_ms = $5 "
+                            "WHERE peer_node = $1 AND sender = $2 "
+                            "AND receiver = $3"
+                        ),
+                        update,
+                        MX_DB_TIMEOUT_MS,
+                    )
+                    low = fill_to
         _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
         return low
     except e:
@@ -835,6 +929,43 @@ def fill_inbox_gap[D: DBStore & Movable & Deinitable](
         except:
             pass
         raise e
+
+
+def fill_inbox_gap[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D,
+    peer_node: String,
+    sender: String,
+    receiver: String,
+    now_ms: Int,
+    retention_ms: Int,
+) raises -> Int:
+    """Advance the mark over a gap older than the retention window."""
+    return _fill_gap_impl(
+        store, peer_node, sender, receiver, now_ms, retention_ms, 0, False
+    )
+
+
+def fill_inbox_gap_evidenced[
+    D: DBStore & Movable & Deinitable
+](
+    mut store: D,
+    peer_node: String,
+    sender: String,
+    receiver: String,
+    now_ms: Int,
+    grace_ms: Int,
+) raises -> Int:
+    """Advance the mark over a gap the sender's own counters close.
+
+    Immediate when every missing seq has a dead outbox row for the pair;
+    after `grace_ms` when `mx_pair_seq` proves the sender allocated past
+    the gap. See `_fill_gap_impl` for the horizon semantics.
+    """
+    return _fill_gap_impl(
+        store, peer_node, sender, receiver, now_ms, 0, grace_ms, True
+    )
 
 
 def prune_inbox[D: DBStore & Movable & Deinitable](

@@ -14,6 +14,7 @@ from mxdb_pg.durable import (
     durable_ddl,
     enqueue_outbox,
     fill_inbox_gap,
+    fill_inbox_gap_evidenced,
     init_durable_schema,
     load_effect,
     load_inbox_water,
@@ -43,6 +44,7 @@ struct FakeDurableDB(DBStore, Movable):
     var inbox_received: Dict[String, Int]
     var now_ms: Int
     var effects: Dict[String, List[String]]
+    var dead_outbox_bodies: Dict[String, String]
 
     def __init__(out self):
         self.sql_log = List[String]()
@@ -58,6 +60,7 @@ struct FakeDurableDB(DBStore, Movable):
         self.inbox_received = Dict[String, Int]()
         self.now_ms = 5000
         self.effects = Dict[String, List[String]]()
+        self.dead_outbox_bodies = Dict[String, String]()
 
     def query(
         mut self, sql: String, params: List[DbValue], timeout_ms: Int
@@ -125,6 +128,21 @@ struct FakeDurableDB(DBStore, Movable):
                 var row = List[DbValue]()
                 row.append(DbValue(False, String(self.pair_seq[key])))
                 result.rows.append(row^)
+            return result^
+        if sql.startswith("SELECT seq, status, body FROM mx_outbox"):
+            var lo = Int(params[0].text)
+            var hi = Int(params[1].text)
+            for seq in range(lo + 1, hi + 1):
+                var key = String(seq)
+                if key in self.dead_outbox_bodies:
+                    result.fields.append(String("seq"))
+                    var row = List[DbValue]()
+                    row.append(DbValue(False, key))
+                    row.append(DbValue(False, String("dead")))
+                    row.append(
+                        DbValue(False, self.dead_outbox_bodies[key].copy())
+                    )
+                    result.rows.append(row^)
             return result^
         if sql.startswith("INSERT INTO mx_pair_seq"):
             var key = params[0].text + String(">") + params[1].text
@@ -470,6 +488,44 @@ def test_inbox_gap_fill() raises:
     assert_equal(cold.water[String("p>a>b")], 2)
 
 
+def test_inbox_gap_fill_evidenced() raises:
+    # Grace path: pair_seq proves allocation past the gap; fill only once
+    # the oldest later row is older than the grace window.
+    var grace = FakeDurableDB()
+    grace.water[String("p>a>b")] = 1
+    grace.inbox_seq_status[String("p>a>b>4")] = String("buffered")
+    grace.inbox_received[String("p>a>b>4")] = 1000
+    grace.pair_seq[String("a>b")] = 5
+    assert_equal(fill_inbox_gap_evidenced(grace, String("p"), String("a"), String("b"), 1500, 1000), 1)
+    assert_equal(fill_inbox_gap_evidenced(grace, String("p"), String("a"), String("b"), 2500, 1000), 3)
+    assert_equal(grace.water[String("p>a>b")], 3)
+    # No pair_seq evidence: never fills on grace alone.
+    var blind = FakeDurableDB()
+    blind.water[String("p>a>b")] = 1
+    blind.inbox_seq_status[String("p>a>b>4")] = String("buffered")
+    blind.inbox_received[String("p>a>b>4")] = 1000
+    assert_equal(fill_inbox_gap_evidenced(blind, String("p"), String("a"), String("b"), 900000, 1000), 1)
+    # Dead-row evidence: fills immediately when every missing seq has a
+    # dead outbox row for this pair; a wrong-pair body does not count.
+    var dead = FakeDurableDB()
+    dead.water[String("p>a>b")] = 1
+    dead.inbox_seq_status[String("p>a>b>4")] = String("buffered")
+    dead.inbox_received[String("p>a>b>4")] = 9000
+    dead.pair_seq[String("a>b")] = 5
+    dead.dead_outbox_bodies[String("2")] = String(
+        '<message from="x" to="b" id="m2"></message>'
+    )
+    dead.dead_outbox_bodies[String("3")] = String(
+        '<message from="a" to="b" id="m3"></message>'
+    )
+    assert_equal(fill_inbox_gap_evidenced(dead, String("p"), String("a"), String("b"), 9500, 60000), 1)
+    dead.dead_outbox_bodies[String("2")] = String(
+        '<message from="a" to="b" id="m2"></message>'
+    )
+    assert_equal(fill_inbox_gap_evidenced(dead, String("p"), String("a"), String("b"), 9500, 60000), 3)
+    assert_equal(dead.water[String("p>a>b")], 3)
+
+
 def test_waiter_lifecycle() raises:
     var store = FakeDurableDB()
     assert_equal(db_now_ms(store), 5000)
@@ -527,6 +583,8 @@ def main() raises:
     print("  ok   inbox prune")
     test_inbox_gap_fill()
     print("  ok   inbox gap fill")
+    test_inbox_gap_fill_evidenced()
+    print("  ok   inbox gap fill evidenced")
     test_waiter_lifecycle()
     print("  ok   waiter lifecycle")
     print("FakeDurableDB: durable schema and helpers passed")

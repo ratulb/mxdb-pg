@@ -753,7 +753,7 @@ def _body_attr(body: String, name: String) -> String:
     return String(fields[0])
 
 
-def _fill_gap_impl[
+def fill_inbox_gap[
     D: DBStore & Movable & Deinitable
 ](
     mut store: D,
@@ -762,24 +762,25 @@ def _fill_gap_impl[
     receiver: String,
     now_ms: Int,
     retention_ms: Int,
-    grace_ms: Int,
-    use_evidence: Bool,
+    grace_ms: Int = 0,
 ) raises -> Int:
     """Advance the low-water mark over a missing seq range.
 
-    Two triggers, selected by the wrappers:
+    Two triggers:
 
     - Retention: the oldest later inbox row is older than `retention_ms`.
       Redelivery of the missing message can no longer happen, so waiting
       would wedge the pair forever.
-    - Evidence (`use_evidence`): the sender's durable pair counter proves
-      it allocated past the gap (`mx_pair_seq`), and either every missing
-      seq has a dead outbox row for this pair (immediate), or the oldest
-      later row is older than the grace window - the sender's maximum
-      retry span, after which a still-pending row is declared lost.
-      A late delivery after a fill lands at or below the mark and is
-      deduped by the receiver's low-water check, so the stream stays
-      consistent and the sender's ASK compensates on timeout.
+    - Evidence (only when `grace_ms > 0`): the sender's durable pair
+      counter proves it allocated past the gap (`mx_pair_seq`), and either
+      every missing seq has a dead outbox row for this pair (immediate),
+      or the oldest later row is older than the grace window - the
+      sender's maximum retry span, after which a still-pending row is
+      declared lost. A late delivery after a fill lands at or below the
+      mark and is deduped by the receiver's low-water check, so the
+      stream stays consistent and the sender's ASK compensates on timeout.
+      With the default `grace_ms = 0` the evidence path is disabled and
+      behavior is retention-only.
 
     Returns the resulting mark (unchanged when the frontier exists, there
     is no later row, the gap is still young, or no evidence is available -
@@ -845,7 +846,7 @@ def _fill_gap_impl[
             if next_seq > low + 1:
                 var fill_to = next_seq - 1
                 var do_fill = False
-                if use_evidence:
+                if grace_ms > 0:
                     var pair_row = store.query(
                         String(
                             "SELECT next_seq FROM mx_pair_seq "
@@ -901,7 +902,7 @@ def _fill_gap_impl[
                                 do_fill = True
                             elif received_ms + grace_ms <= now_ms:
                                 do_fill = True
-                elif received_ms + retention_ms <= now_ms:
+                if received_ms + retention_ms <= now_ms:
                     do_fill = True
                 if do_fill and fill_to > low:
                     var update = List[DbValue]()
@@ -929,43 +930,6 @@ def _fill_gap_impl[
         except:
             pass
         raise e
-
-
-def fill_inbox_gap[
-    D: DBStore & Movable & Deinitable
-](
-    mut store: D,
-    peer_node: String,
-    sender: String,
-    receiver: String,
-    now_ms: Int,
-    retention_ms: Int,
-) raises -> Int:
-    """Advance the mark over a gap older than the retention window."""
-    return _fill_gap_impl(
-        store, peer_node, sender, receiver, now_ms, retention_ms, 0, False
-    )
-
-
-def fill_inbox_gap_evidenced[
-    D: DBStore & Movable & Deinitable
-](
-    mut store: D,
-    peer_node: String,
-    sender: String,
-    receiver: String,
-    now_ms: Int,
-    grace_ms: Int,
-) raises -> Int:
-    """Advance the mark over a gap the sender's own counters close.
-
-    Immediate when every missing seq has a dead outbox row for the pair;
-    after `grace_ms` when `mx_pair_seq` proves the sender allocated past
-    the gap. See `_fill_gap_impl` for the horizon semantics.
-    """
-    return _fill_gap_impl(
-        store, peer_node, sender, receiver, now_ms, 0, grace_ms, True
-    )
 
 
 def prune_inbox[D: DBStore & Movable & Deinitable](

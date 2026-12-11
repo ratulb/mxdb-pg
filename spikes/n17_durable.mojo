@@ -14,7 +14,6 @@ from mxdb_pg.durable import (
     durable_ddl,
     enqueue_outbox,
     fill_inbox_gap,
-    fill_inbox_gap_evidenced,
     init_durable_schema,
     load_effect,
     load_inbox_water,
@@ -496,15 +495,15 @@ def test_inbox_gap_fill_evidenced() raises:
     grace.inbox_seq_status[String("p>a>b>4")] = String("buffered")
     grace.inbox_received[String("p>a>b>4")] = 1000
     grace.pair_seq[String("a>b")] = 5
-    assert_equal(fill_inbox_gap_evidenced(grace, String("p"), String("a"), String("b"), 1500, 1000), 1)
-    assert_equal(fill_inbox_gap_evidenced(grace, String("p"), String("a"), String("b"), 2500, 1000), 3)
+    assert_equal(fill_inbox_gap(grace, String("p"), String("a"), String("b"), 1500, 10000000, 1000), 1)
+    assert_equal(fill_inbox_gap(grace, String("p"), String("a"), String("b"), 2500, 10000000, 1000), 3)
     assert_equal(grace.water[String("p>a>b")], 3)
     # No pair_seq evidence: never fills on grace alone.
     var blind = FakeDurableDB()
     blind.water[String("p>a>b")] = 1
     blind.inbox_seq_status[String("p>a>b>4")] = String("buffered")
     blind.inbox_received[String("p>a>b>4")] = 1000
-    assert_equal(fill_inbox_gap_evidenced(blind, String("p"), String("a"), String("b"), 900000, 1000), 1)
+    assert_equal(fill_inbox_gap(blind, String("p"), String("a"), String("b"), 900000, 10000000, 1000), 1)
     # Dead-row evidence: fills immediately when every missing seq has a
     # dead outbox row for this pair; a wrong-pair body does not count.
     var dead = FakeDurableDB()
@@ -518,11 +517,11 @@ def test_inbox_gap_fill_evidenced() raises:
     dead.dead_outbox_bodies[String("3")] = String(
         '<message from="a" to="b" id="m3"></message>'
     )
-    assert_equal(fill_inbox_gap_evidenced(dead, String("p"), String("a"), String("b"), 9500, 60000), 1)
+    assert_equal(fill_inbox_gap(dead, String("p"), String("a"), String("b"), 9500, 10000000, 60000), 1)
     dead.dead_outbox_bodies[String("2")] = String(
         '<message from="a" to="b" id="m2"></message>'
     )
-    assert_equal(fill_inbox_gap_evidenced(dead, String("p"), String("a"), String("b"), 9500, 60000), 3)
+    assert_equal(fill_inbox_gap(dead, String("p"), String("a"), String("b"), 9500, 10000000, 60000), 3)
     assert_equal(dead.water[String("p>a>b")], 3)
 
 

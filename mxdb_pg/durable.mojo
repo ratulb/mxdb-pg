@@ -1308,27 +1308,32 @@ def save_instance[
     now_ms: Int,
     expected_version: Int,
 ) raises -> Bool:
-    var params = List[DbValue]()
-    params.append(_txt(key))
-    params.append(_txt(node))
-    params.append(_txt(actor))
-    params.append(_txt(snapshot))
-    params.append(_num(generation))
-    params.append(_num(now_ms))
-    params.append(_num(expected_version))
+    var update_params = List[DbValue]()
+    update_params.append(_txt(key))
+    update_params.append(_txt(snapshot))
+    update_params.append(_num(generation))
+    update_params.append(_num(now_ms))
+    update_params.append(_num(expected_version))
     var updated = store.query(
         String(
-            "UPDATE mx_instances SET snapshot = $4, generation = $5, "
-            "updated_ms = $6, state_version = state_version + 1 "
-            "WHERE key = $1 AND state_version = $7 RETURNING state_version"
+            "UPDATE mx_instances SET snapshot = $2, generation = $3, "
+            "updated_ms = $4, state_version = state_version + 1 "
+            "WHERE key = $1 AND state_version = $5 RETURNING state_version"
         ),
-        params,
+        update_params,
         MX_DB_TIMEOUT_MS,
     )
     if len(updated.rows) > 0:
         return True
     if expected_version != 0:
         return False
+    var insert_params = List[DbValue]()
+    insert_params.append(_txt(key))
+    insert_params.append(_txt(node))
+    insert_params.append(_txt(actor))
+    insert_params.append(_txt(snapshot))
+    insert_params.append(_num(generation))
+    insert_params.append(_num(now_ms))
     var inserted = store.query(
         String(
             "INSERT INTO mx_instances("
@@ -1336,7 +1341,7 @@ def save_instance[
             "VALUES ($1, $2, $3, $4, $5, $6, 1) "
             "ON CONFLICT(key) DO NOTHING RETURNING state_version"
         ),
-        params,
+        insert_params,
         MX_DB_TIMEOUT_MS,
     )
     return len(inserted.rows) > 0

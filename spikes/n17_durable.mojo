@@ -338,7 +338,7 @@ struct FakeDurableDB(DBStore, Movable):
                 result.rows.append(row^)
             return result^
         if sql.startswith("UPDATE mx_instances"):
-            self.instance_snapshot = params[3].text
+            self.instance_snapshot = params[1].text
             result.fields.append(String("state_version"))
             var row = List[DbValue]()
             row.append(DbValue(False, String("1")))

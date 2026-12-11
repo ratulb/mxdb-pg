@@ -337,8 +337,19 @@ struct FakeDurableDB(DBStore, Movable):
                 row.append(DbValue(False, effect[3]))
                 result.rows.append(row^)
             return result^
+        if sql.startswith("UPDATE mx_instances"):
+            self.instance_snapshot = params[3].text
+            result.fields.append(String("state_version"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, String("1")))
+            result.rows.append(row^)
+            return result^
         if sql.startswith("INSERT INTO mx_instances"):
             self.instance_snapshot = params[3].text
+            result.fields.append(String("state_version"))
+            var row = List[DbValue]()
+            row.append(DbValue(False, String("1")))
+            result.rows.append(row^)
             return result^
         if sql.startswith("INSERT INTO mx_replies"):
             self.reply_status = params[1].text
@@ -407,7 +418,7 @@ def test_outbox_and_state_helpers() raises:
     var claimed = claimed_opt.take()
     assert_equal(claimed[0], String("m1"))
     assert_equal(claimed[3], String("<message/>"))
-    save_instance(
+    _ = save_instance(
         store,
         String("n1:actor"),
         String("n1"),
@@ -415,6 +426,7 @@ def test_outbox_and_state_helpers() raises:
         String("[frame]"),
         2,
         1000,
+        0,
     )
     var snapshot_opt = load_instance(store, String("n1:actor"))
     var snapshot = snapshot_opt.take()

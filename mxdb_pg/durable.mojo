@@ -57,6 +57,7 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS peer TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS deadline_ms BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS payload_hash TEXT"))
+    out.append(String("ALTER TABLE mx_instances ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS kind TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS in_reply_to TEXT"))
     out.append(
@@ -139,7 +140,8 @@ def durable_ddl() -> List[String]:
         String(
             "CREATE TABLE IF NOT EXISTS mx_instances ("
             "key TEXT PRIMARY KEY, node TEXT NOT NULL, actor TEXT NOT NULL, "
-            "snapshot TEXT NOT NULL, generation INTEGER NOT NULL, updated_ms BIGINT NOT NULL)"
+            "snapshot TEXT NOT NULL, generation INTEGER NOT NULL, updated_ms BIGINT NOT NULL, "
+            "state_version BIGINT NOT NULL DEFAULT 0)"
         )
     )
     out.append(
@@ -1274,7 +1276,8 @@ def save_instance[
     snapshot: String,
     generation: Int,
     now_ms: Int,
-) raises:
+    expected_version: Int,
+) raises -> Bool:
     var params = List[DbValue]()
     params.append(_txt(key))
     params.append(_txt(node))
@@ -1282,17 +1285,31 @@ def save_instance[
     params.append(_txt(snapshot))
     params.append(_num(generation))
     params.append(_num(now_ms))
-    _ = store.query(
+    params.append(_num(expected_version))
+    var updated = store.query(
         String(
-            "INSERT INTO mx_instances("
-            "key, node, actor, snapshot, generation, updated_ms) "
-            "VALUES ($1, $2, $3, $4, $5, $6) "
-            "ON CONFLICT(key) DO UPDATE SET snapshot = EXCLUDED.snapshot, "
-            "generation = EXCLUDED.generation, updated_ms = EXCLUDED.updated_ms"
+            "UPDATE mx_instances SET snapshot = $4, generation = $5, "
+            "updated_ms = $6, state_version = state_version + 1 "
+            "WHERE key = $1 AND state_version = $7 RETURNING state_version"
         ),
         params,
         MX_DB_TIMEOUT_MS,
     )
+    if len(updated.rows) > 0:
+        return True
+    if expected_version != 0:
+        return False
+    var inserted = store.query(
+        String(
+            "INSERT INTO mx_instances("
+            "key, node, actor, snapshot, generation, updated_ms, state_version) "
+            "VALUES ($1, $2, $3, $4, $5, $6, 1) "
+            "ON CONFLICT(key) DO NOTHING RETURNING state_version"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(inserted.rows) > 0
 
 
 def load_instance[D: DBStore & Movable & Deinitable](

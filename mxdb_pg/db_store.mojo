@@ -1,11 +1,11 @@
 from mxpersist.db_store import DBStore, DbResult, DbValue
 
 from mxdb_pg.pool import ConnectionPool
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from mxdb_pg.pg_wire import PgResult, PgValue
 
 
-struct PostgresDB[W: Wire & Deinitable & Movable](DBStore, Movable):
+struct PostgresDB[W: WireConnect & Deinitable & Movable](DBStore, Movable):
     var pool: ConnectionPool[Self.W]
     var leased: Int
 

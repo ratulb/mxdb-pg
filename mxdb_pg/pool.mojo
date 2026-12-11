@@ -1,4 +1,4 @@
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from mxdb_pg.pg_wire import PgClient, PgResult, PgValue
 from mxdb_pg.session_state import (
     SESSION_IDLE,
@@ -16,7 +16,7 @@ from mxdb_pg.session_state import (
 comptime MAX_POOL = 64
 
 
-struct PoolSlot[W: Wire & Deinitable & Movable](Movable):
+struct PoolSlot[W: WireConnect & Deinitable & Movable](Movable):
     var client: PgClient[Self.W]
     var state: SessionSlotState
 
@@ -25,7 +25,7 @@ struct PoolSlot[W: Wire & Deinitable & Movable](Movable):
         self.state = SessionSlotState.idle()
 
 
-struct ConnectionPool[W: Wire & Deinitable & Movable](Movable):
+struct ConnectionPool[W: WireConnect & Deinitable & Movable](Movable):
     var slots: List[PoolSlot[Self.W]]
     var capacity: Int
 
@@ -123,5 +123,12 @@ struct ConnectionPool[W: Wire & Deinitable & Movable](Movable):
         try:
             _ = self.slots[index].client.query_simple("ROLLBACK")
         except:
-            pass
+            # The connection is dead (server restart, network drop):
+            # replace the wire and drop its prepared statements. If
+            # the server is still down this fails too and the next
+            # recovery pass retries the redial.
+            try:
+                self.slots[index].client.reconnect()
+            except:
+                pass
         self.slots[index].state = SessionSlotState(SESSION_IDLE, TX_IDLE)

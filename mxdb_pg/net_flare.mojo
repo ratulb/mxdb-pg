@@ -2,11 +2,11 @@ from flare.crypto import random_bytes
 from flare.tcp import TcpStream
 from flare.tls import TlsConfig, TlsStream
 
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from flare.crypto.base64 import base64_encode
 
 
-struct FlareWire(Movable, Wire):
+struct FlareWire(Movable, WireConnect):
     var tcp: Optional[TcpStream]
     var tls: Optional[TlsStream]
     var ca_bundle: String

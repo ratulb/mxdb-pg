@@ -68,7 +68,11 @@ def make_db() raises -> PostgresDB[FlareWire]:
     var wire = FlareWire.connect(host, UInt16(port), 5000, getenv("MX_PG_CA", ""))
     var client = PgClient(wire^, 5000)
     var nonce = FlareWire.random_nonce()
-    client.connect(PgConfig(host, user, database, password, nonce, False))
+    client.connect(
+        PgConfig(host, user, database, password, nonce, False),
+        UInt16(port),
+        getenv("MX_PG_CA", ""),
+    )
     var pool = ConnectionPool[FlareWire](1)
     pool.add(client^)
     return PostgresDB[FlareWire](pool^)
@@ -353,6 +357,30 @@ def main() raises:
         "pending row still completes",
         fx2.rows[0][0].text == "done" and fx2.rows[0][1].text == "filled",
     )
+
+    # Pool reconnect: kill our own backend server-side. The dead slot
+    # must redial (and drop its prepared statements) instead of
+    # wedging every later query on this pool.
+    try:
+        _ = db.query(
+            String("SELECT pg_terminate_backend(pg_backend_pid())"),
+            List[DbValue](),
+            5000,
+        )
+    except:
+        pass
+    var reconnected = False
+    for _attempt in range(5):
+        try:
+            var probe = db.query(String("SELECT 1"), List[DbValue](), 5000)
+            if len(probe.rows) == 1:
+                reconnected = True
+                break
+        except:
+            pass
+    t.check("pool reconnects after backend kill", reconnected)
+    var again = load_effect(db, String("fx:1"))
+    t.check("queries work after reconnect", len(again.rows) == 1)
 
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")
     if t.failed > 0:

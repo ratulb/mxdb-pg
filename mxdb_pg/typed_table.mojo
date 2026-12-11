@@ -1,4 +1,4 @@
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from mxdb_pg.pg_wire import PgClient, PgResult, PgValue
 
 
@@ -219,7 +219,7 @@ def decode_typed_rows(
 
 
 def query_typed[
-    W: Wire & Deinitable & Movable
+    W: WireConnect & Deinitable & Movable
 ](
     mut client: PgClient[W], sql: String, metadata: Span[ColumnMeta, _]
 ) raises -> List[List[TypedValue]]:

@@ -15,3 +15,18 @@ trait Wire:
 
     def close(mut self):
         ...
+
+
+trait WireConnect(Wire):
+    """A wire that can be re-dialed from scratch.
+
+    Pool slots use this to replace a dead connection (server restart,
+    network drop): the old wire and its prepared-statement cache are
+    both invalidated by a reconnect.
+    """
+
+    @staticmethod
+    def connect(
+        host: String, port: UInt16, timeout_ms: Int, ca_bundle: String
+    ) raises -> Self:
+        ...

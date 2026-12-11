@@ -1,7 +1,7 @@
 from std.os import getenv
 from std.sys import exit
 
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from mxdb_pg.statement_cache import MAX_STATEMENTS, StatementCache
 from flare.pg.scram import ScramClient
 from flare.pg.wire import (
@@ -395,12 +395,16 @@ def encode_cached_execute(
     return out^
 
 
-struct PgClient[W: Wire & Deinitable & Movable](Movable):
+struct PgClient[W: WireConnect & Deinitable & Movable](Movable):
     var wire: Self.W
     var pending: List[UInt8]
     var offset: Int
     var timeout_ms: Int
     var statements: StatementCache
+    var stmt_capacity: Int
+    var config: Optional[PgConfig]
+    var port: UInt16
+    var ca_bundle: String
 
     def __init__(
         out self,
@@ -413,6 +417,10 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
         self.offset = 0
         self.timeout_ms = timeout_ms
         self.statements = StatementCache(statement_capacity)
+        self.stmt_capacity = statement_capacity
+        self.config = Optional[PgConfig]()
+        self.port = UInt16(5432)
+        self.ca_bundle = String()
 
     def _read_exact(mut self, n: Int) raises -> List[UInt8]:
         var out = List[UInt8](capacity=n)
@@ -448,7 +456,18 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
         var msg = _message(tag, body)
         self.wire.write_all(Span[UInt8, _](msg), self.timeout_ms)
 
-    def connect(mut self, config: PgConfig) raises:
+    def connect(
+        mut self,
+        config: PgConfig,
+        port: UInt16 = UInt16(5432),
+        ca_bundle: String = String(""),
+    ) raises:
+        # Remember the dial parameters so a dead connection can be
+        # replaced later (see reconnect); servers invalidate both the
+        # socket and every prepared statement when they restart.
+        self.config = Optional[PgConfig](config.copy())
+        self.port = port
+        self.ca_bundle = ca_bundle.copy()
         var ssl_request = List[UInt8](capacity=8)
         _put_i32(ssl_request, 8)
         _put_i32(ssl_request, 80877103)
@@ -476,6 +495,26 @@ struct PgClient[W: Wire & Deinitable & Movable](Movable):
         var framed = _framed(Span[UInt8, _](startup))
         self.wire.write_all(Span[UInt8, _](framed), self.timeout_ms)
         self._authenticate(config)
+
+    def reconnect(mut self) raises:
+        """Replace the wire with a fresh connection and re-authenticate.
+
+        Prepared statements do not survive a server restart, so the
+        statement cache is cleared. Raises if no config was stored by
+        an earlier connect() or the server is still unreachable; the
+        caller (pool recovery) decides whether to swallow that.
+        """
+        if not self.config:
+            raise Error("postgres: reconnect without stored config")
+        var stored = self.config.value().copy()
+        var fresh = Self.W.connect(
+            stored.host.copy(), self.port, 1000, self.ca_bundle.copy()
+        )
+        self.wire = fresh^
+        self.pending.clear()
+        self.offset = 0
+        self.statements = StatementCache(self.stmt_capacity)
+        self.connect(stored^, self.port, self.ca_bundle.copy())
 
     def _authenticate(mut self, config: PgConfig) raises:
         var auth_ok = False

@@ -294,7 +294,9 @@ def open_db() raises -> PostgresDB[FlareWire]:
     client.connect(
         PgConfig(
             host, user, database, password, FlareWire.random_nonce(), False
-        )
+        ),
+        UInt16(port),
+        ca_bundle.copy(),
     )
     var pool = ConnectionPool[FlareWire](1)
     pool.add(client^)

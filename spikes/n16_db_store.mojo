@@ -1,12 +1,17 @@
 from mxpersist.db_store_contract import run_db_contract
 
-from mxdb_pg.ports import Wire
+from mxdb_pg.ports import Wire, WireConnect
 from mxdb_pg.pg_wire import PgClient, PgConfig
 from mxdb_pg.pool import ConnectionPool
 from mxdb_pg.session_state import TX_IDLE, TX_OPEN
 
 
-struct ScriptWire(Movable, Wire):
+struct ScriptWire(Movable, WireConnect):
+    @staticmethod
+    def connect(
+        host: String, port: UInt16, timeout_ms: Int, ca_bundle: String
+    ) raises -> ScriptWire:
+        raise Error("script wire: reconnect unsupported")
     var script: List[UInt8]
     var offset: Int
     var writes: List[UInt8]

@@ -1064,8 +1064,11 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
             "INSERT INTO mx_effects("
             "effect_id, actor, scope, generation, status, result, created_ms, updated_ms) "
             "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
+            # A recorded completion is immutable: settling an unknown
+            # outcome must never overwrite it (replay would diverge).
             "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status, "
-            "result = EXCLUDED.result, updated_ms = EXCLUDED.updated_ms"
+            "result = EXCLUDED.result, updated_ms = EXCLUDED.updated_ms "
+            "WHERE mx_effects.status IN ('intent', 'pending')"
         ),
         params,
         MX_DB_TIMEOUT_MS,
@@ -1252,7 +1255,9 @@ def record_effect[
             "INSERT INTO mx_effects("
             "effect_id, actor, scope, generation, status, created_ms) "
             "VALUES ($1, $2, $3, $4, $5, $6) "
-            "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status"
+            # Intent/pending bookkeeping never regresses a completion.
+            "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status "
+            "WHERE mx_effects.status = 'pending'"
         ),
         params,
         MX_DB_TIMEOUT_MS,

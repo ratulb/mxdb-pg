@@ -18,6 +18,8 @@ from mxdb_pg.durable import (
     prune_resolved_effects,
     prune_txn_in_schema,
     record_dead_letter,
+    record_effect,
+    record_effect_result,
     record_waiter_intent,
     set_expired_result,
 )
@@ -313,6 +315,43 @@ def main() raises:
     t.check("txn seed row kept", txn_left.rows[0][0].text == "seed:old")
     _ = db.query(
         String("DROP SCHEMA retention_audit_test CASCADE"), List[DbValue](), 5000
+    )
+
+    # A recorded journal completion is immutable: later bookkeeping may
+    # fill intent/pending rows but never overwrite or regress a done row.
+    record_effect_result(
+        db, String("fx:1"), String("actor"), String("0"), 1,
+        String("done"), String("first"), now,
+    )
+    var fx = load_effect(db, String("fx:1"))
+    t.check("journal result stored", fx.rows[0][0].text == "done" and fx.rows[0][1].text == "first")
+    record_effect_result(
+        db, String("fx:1"), String("actor"), String("0"), 1,
+        String("fault"), String("second"), now,
+    )
+    fx = load_effect(db, String("fx:1"))
+    t.check(
+        "journal completion never overwritten",
+        fx.rows[0][0].text == "done" and fx.rows[0][1].text == "first",
+    )
+    record_effect(
+        db, String("fx:1"), String("actor"), String("0"), 1,
+        String("pending"), now,
+    )
+    fx = load_effect(db, String("fx:1"))
+    t.check("pending bookkeeping does not regress done", fx.rows[0][0].text == "done")
+    record_effect(
+        db, String("fx:2"), String("actor"), String("0"), 1,
+        String("pending"), now,
+    )
+    record_effect_result(
+        db, String("fx:2"), String("actor"), String("0"), 1,
+        String("done"), String("filled"), now,
+    )
+    var fx2 = load_effect(db, String("fx:2"))
+    t.check(
+        "pending row still completes",
+        fx2.rows[0][0].text == "done" and fx2.rows[0][1].text == "filled",
     )
 
     print(String(t.passed) + " passed, " + String(t.failed) + " failed")

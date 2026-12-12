@@ -209,6 +209,41 @@ def durable_ddl() -> List[String]:
             "updated_ms BIGINT NOT NULL)"
         )
     )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_blobs ("
+            "hash TEXT PRIMARY KEY, size BIGINT NOT NULL CHECK (size >= 0), "
+            "bytes BYTEA NOT NULL, created_ms BIGINT NOT NULL, "
+            "CHECK (octet_length(bytes) = size))"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_conv ("
+            "conv_id TEXT PRIMARY KEY, actor TEXT NOT NULL, parent_conv TEXT, "
+            "fork_seq INTEGER, created_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_transcript ("
+            "conv_id TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq >= 0), "
+            "step INTEGER NOT NULL DEFAULT 0, "
+            "role TEXT NOT NULL CHECK (role IN ('system','user','assistant','tool_call','tool_result')), "
+            "tool_call_id TEXT, tool_name TEXT, content_text TEXT, content_ref TEXT, "
+            "content_hash TEXT NOT NULL, content_size BIGINT NOT NULL, "
+            "effect_id TEXT, attempt INTEGER, prev_hash TEXT NOT NULL, "
+            "chain_hash TEXT NOT NULL, created_ms BIGINT NOT NULL, "
+            "PRIMARY KEY (conv_id, seq), "
+            "CHECK ((content_text IS NOT NULL) <> (content_ref IS NOT NULL)))"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_transcript_effect "
+            "ON mx_transcript (effect_id) WHERE effect_id IS NOT NULL"
+        )
+    )
     return out^
 
 
@@ -1832,3 +1867,195 @@ def _params3_count(key: String, count: Int, now_ms: Int) -> List[DbValue]:
     out.append(_num(count))
     out.append(_num(now_ms))
     return out^
+
+
+def _opt_txt(value: String) -> DbValue:
+    """NULL when empty, else the text (sentinel for nullable columns)."""
+    return DbValue(value.byte_length() == 0, value.copy())
+
+
+def conv_open[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, actor: String, parent_conv: String,
+    fork_seq: Int, now_ms: Int,
+) raises -> Bool:
+    """Open a conversation idempotently. parent_conv "" / fork_seq < 0 means
+    no parent. Returns True when this call inserted the row."""
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(_txt(actor))
+    params.append(_opt_txt(parent_conv))
+    params.append(DbValue(fork_seq < 0, String(fork_seq)))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "INSERT INTO mx_conv(conv_id, actor, parent_conv, fork_seq, created_ms) "
+            "VALUES ($1::text, $2::text, $3::text, $4::int, $5::bigint) "
+            "ON CONFLICT (conv_id) DO NOTHING RETURNING conv_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows) == 1
+
+
+def blob_put[D: DBStore & Movable & Deinitable](
+    mut store: D, hash: String, bytes_hex: String, now_ms: Int
+) raises -> String:
+    """Store blob bytes (lowercase hex) under their sha256:<hex> hash; the
+    server re-hashes so a caller bug cannot store content under a wrong
+    name. Returns "inserted", "exists", or "bad_hash"."""
+    var params = List[DbValue]()
+    params.append(_txt(hash))
+    params.append(_txt(String("\\x") + bytes_hex.copy()))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "WITH ins AS ("
+            "  INSERT INTO mx_blobs(hash, size, bytes, created_ms) "
+            "  SELECT $1::text, octet_length($2::bytea)::bigint, $2::bytea, $3::bigint "
+            "   WHERE $1::text = 'sha256:' || encode(sha256($2::bytea), 'hex') "
+            "  ON CONFLICT (hash) DO NOTHING "
+            "  RETURNING hash"
+            ") "
+            "SELECT CASE "
+            "  WHEN EXISTS (SELECT 1 FROM ins) THEN 'inserted' "
+            "  WHEN EXISTS (SELECT 1 FROM mx_blobs WHERE hash = $1::text) THEN 'exists' "
+            "  ELSE 'bad_hash' "
+            "END AS status"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return _value(result, 0, 0)
+
+
+def transcript_append[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, seq: Int, step: Int, role: String,
+    tool_call_id: String, tool_name: String, content_text: String,
+    has_text: Bool, content_ref: String, effect_id: String, attempt: Int,
+    now_ms: Int,
+) raises -> String:
+    """Append one transcript row idempotently (hash-chained server-side).
+    Empty tool_call_id/tool_name/content_ref/effect_id and attempt < 0 are
+    NULL; content is inline iff has_text, else content_ref names a blob.
+    Returns one of: inserted, same, diverged, gap, missing_content.
+    effect_id/attempt sit outside the chain (crash replay from a different
+    attempt still compares equal)."""
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(_num(seq))
+    params.append(_num(step))
+    params.append(_txt(role))
+    params.append(_opt_txt(tool_call_id))
+    params.append(_opt_txt(tool_name))
+    params.append(DbValue(not has_text, content_text.copy()))
+    params.append(_opt_txt(content_ref))
+    params.append(_opt_txt(effect_id))
+    params.append(DbValue(attempt < 0, String(attempt)))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "WITH prev AS ("
+            "  SELECT chain_hash FROM mx_transcript "
+            "   WHERE conv_id = $1::text AND seq = $2::int - 1"
+            "), blob AS ("
+            "  SELECT hash, size FROM mx_blobs WHERE hash = $8::text"
+            "), cand AS ("
+            "  SELECT CASE WHEN $2::int = 0 THEN 'genesis' "
+            "              ELSE (SELECT chain_hash FROM prev) END AS prev_hash, "
+            "         CASE WHEN $7::text IS NOT NULL "
+            "              THEN 'sha256:' || encode(sha256(convert_to($7::text, 'UTF8')), 'hex') "
+            "              ELSE (SELECT hash FROM blob) END AS content_hash, "
+            "         CASE WHEN $7::text IS NOT NULL "
+            "              THEN octet_length(convert_to($7::text, 'UTF8'))::bigint "
+            "              ELSE (SELECT size FROM blob) END AS content_size "
+            "), ready AS ("
+            "  SELECT c.prev_hash, c.content_hash, c.content_size, "
+            "         'sha256:' || encode(sha256(convert_to( "
+            "             c.prev_hash || '|' || $3::int::text || '|' || $4::text || '|' || "
+            "             coalesce($5::text, '') || '|' || coalesce($6::text, '') || '|' || "
+            "             c.content_hash, 'UTF8')), 'hex') AS chain_hash "
+            "    FROM cand c "
+            "   WHERE c.prev_hash IS NOT NULL AND c.content_hash IS NOT NULL "
+            "), ins AS ("
+            "  INSERT INTO mx_transcript(conv_id, seq, step, role, tool_call_id, tool_name, "
+            "                            content_text, content_ref, content_hash, content_size, "
+            "                            effect_id, attempt, prev_hash, chain_hash, created_ms) "
+            "  SELECT $1::text, $2::int, $3::int, $4::text, $5::text, $6::text, "
+            "         $7::text, $8::text, r.content_hash, r.content_size, "
+            "         $9::text, $10::int, r.prev_hash, r.chain_hash, $11::bigint "
+            "    FROM ready r "
+            "  ON CONFLICT (conv_id, seq) DO NOTHING "
+            "  RETURNING chain_hash"
+            ") "
+            "SELECT CASE "
+            "  WHEN EXISTS (SELECT 1 FROM ins) THEN 'inserted' "
+            "  WHEN EXISTS (SELECT 1 FROM ready r JOIN mx_transcript t "
+            "                 ON t.conv_id = $1::text AND t.seq = $2::int "
+            "                AND t.chain_hash = r.chain_hash) THEN 'same' "
+            "  WHEN EXISTS (SELECT 1 FROM ready) THEN 'diverged' "
+            "  WHEN $2::int > 0 AND NOT EXISTS (SELECT 1 FROM prev) THEN 'gap' "
+            "  ELSE 'missing_content' "
+            "END AS status"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return _value(result, 0, 0)
+
+
+def transcript_read_range[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, from_seq: Int, to_seq: Int
+) raises -> DbResult:
+    """Rows seq..to_seq in order. Columns: seq, step, role, tool_call_id,
+    tool_name, content_text, content_ref, content_hash, content_size,
+    effect_id, attempt, chain_hash."""
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(_num(from_seq))
+    params.append(_num(to_seq))
+    return store.query(
+        String(
+            "SELECT seq, step, role, tool_call_id, tool_name, content_text, "
+            "content_ref, content_hash, content_size, effect_id, attempt, chain_hash "
+            "FROM mx_transcript "
+            "WHERE conv_id = $1::text AND seq >= $2::int AND seq <= $3::int "
+            "ORDER BY seq"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def transcript_chain_head[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, seq: Int
+) raises -> String:
+    """Chain hash at (conv, seq), or "" when no such row."""
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(_num(seq))
+    var result = store.query(
+        String(
+            "SELECT chain_hash FROM mx_transcript "
+            "WHERE conv_id = $1::text AND seq = $2::int"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return String()
+    return _value(result, 0, 0)
+
+
+def transcript_blob_get[D: DBStore & Movable & Deinitable](
+    mut store: D, hash: String
+) raises -> String:
+    """Blob bytes as lowercase hex, or "" when absent."""
+    var result = store.query(
+        String("SELECT encode(bytes, 'hex') FROM mx_blobs WHERE hash = $1::text"),
+        _params1(hash),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return String()
+    return _value(result, 0, 0)

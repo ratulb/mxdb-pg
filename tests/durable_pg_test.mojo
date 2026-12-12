@@ -5,8 +5,10 @@ from std.os import getenv
 from mxpersist.db_store import DbValue
 from mxdb_pg.db_store import PostgresDB
 from mxdb_pg.durable import (
+    blob_put,
     claim_expired_effects,
     complete_effect,
+    conv_open,
     count_dead_letters,
     db_now_ms,
     init_durable_schema,
@@ -22,6 +24,10 @@ from mxdb_pg.durable import (
     record_effect_result,
     record_waiter_intent,
     set_expired_result,
+    transcript_append,
+    transcript_blob_get,
+    transcript_chain_head,
+    transcript_read_range,
 )
 from mxdb_pg.net_flare import FlareWire
 from mxdb_pg.pg_wire import PgClient, PgConfig
@@ -325,13 +331,13 @@ def main() raises:
     # fill intent/pending rows but never overwrite or regress a done row.
     record_effect_result(
         db, String("fx:1"), String("actor"), String("0"), 1,
-        String("done"), String("first"), now,
+        String("done"), String("first"), 0, String(""), String(""), 0, 0, now,
     )
     var fx = load_effect(db, String("fx:1"))
     t.check("journal result stored", fx.rows[0][0].text == "done" and fx.rows[0][1].text == "first")
     record_effect_result(
         db, String("fx:1"), String("actor"), String("0"), 1,
-        String("fault"), String("second"), now,
+        String("fault"), String("second"), 0, String(""), String(""), 0, 0, now,
     )
     fx = load_effect(db, String("fx:1"))
     t.check(
@@ -350,13 +356,146 @@ def main() raises:
     )
     record_effect_result(
         db, String("fx:2"), String("actor"), String("0"), 1,
-        String("done"), String("filled"), now,
+        String("done"), String("filled"), 0, String(""), String(""), 0, 0, now,
     )
     var fx2 = load_effect(db, String("fx:2"))
     t.check(
         "pending row still completes",
         fx2.rows[0][0].text == "done" and fx2.rows[0][1].text == "filled",
     )
+
+    # Transcript log + blobs (step 2 storage; reviewer draft
+    # tmp_sqls/mx_step2_transcript_draft.md, verified 40/40 on PGlite).
+    _ = db.query(String("DROP TABLE IF EXISTS mx_transcript"), List[DbValue](), 5000)
+    _ = db.query(String("DROP TABLE IF EXISTS mx_conv"), List[DbValue](), 5000)
+    _ = db.query(String("DROP TABLE IF EXISTS mx_blobs"), List[DbValue](), 5000)
+    init_durable_schema(db)
+    t.check(
+        "conv_open inserts",
+        conv_open(db, String("c1"), String("actor@0"), String(), -1, now),
+    )
+    t.check(
+        "conv_open idempotent",
+        not conv_open(db, String("c1"), String("actor@0"), String(), -1, now),
+    )
+    var st = transcript_append(
+        db, String("c1"), 0, 0, String("user"), String(), String(),
+        String("hello"), True, String(), String("fx:1"), 0, now,
+    )
+    t.check("append seq0 inserted", st == "inserted")
+    st = transcript_append(
+        db, String("c1"), 0, 0, String("user"), String(), String(),
+        String("hello"), True, String(), String("fx:1"), 0, now,
+    )
+    t.check("append replay same", st == "same")
+    st = transcript_append(
+        db, String("c1"), 0, 0, String("user"), String(), String(),
+        String("HELLO"), True, String(), String("fx:1"), 0, now,
+    )
+    t.check("append diverged", st == "diverged")
+    st = transcript_append(
+        db, String("c1"), 2, 0, String("user"), String(), String(),
+        String("skip"), True, String(), String(), -1, now,
+    )
+    t.check("append gap", st == "gap")
+    st = transcript_append(
+        db, String("c1"), 1, 0, String("assistant"), String(), String(),
+        String(), False, String("sha256:missing"), String("fx:1"), 0, now,
+    )
+    t.check("append missing_content", st == "missing_content")
+    var bh = String(
+        "sha256:9d75d071ba512516dccba91d6f1adbf305c24c773250f1c0a49180819141bc3a"
+    )
+    t.check(
+        "blob_put inserted",
+        blob_put(db, bh, String("deadbeef00ff"), now) == "inserted",
+    )
+    t.check(
+        "blob_put exists",
+        blob_put(db, bh, String("deadbeef00ff"), now) == "exists",
+    )
+    t.check(
+        "blob_put bad_hash",
+        blob_put(db, String("sha256:00"), String("deadbeef00ff"), now) == "bad_hash",
+    )
+    t.check(
+        "blob_get roundtrip",
+        transcript_blob_get(db, bh) == "deadbeef00ff",
+    )
+    t.check(
+        "blob_get missing empty",
+        transcript_blob_get(db, String("sha256:nope")) == String(),
+    )
+    st = transcript_append(
+        db, String("c1"), 1, 0, String("assistant"), String(), String(),
+        String(), False, bh, String("fx:1"), 0, now,
+    )
+    t.check("append blob ref inserted", st == "inserted")
+    var head1 = transcript_chain_head(db, String("c1"), 1)
+    t.check("chain_head present", head1.byte_length() == 71)
+    var trows = transcript_read_range(db, String("c1"), 0, 1)
+    t.check("read_range two rows", len(trows.rows) == 2)
+    t.check("read_range seq0 text", trows.rows[0][5].text == "hello")
+    t.check("read_range seq1 ref", trows.rows[1][6].text == bh)
+    t.check("read_range chain matches head", trows.rows[1][11].text == head1)
+    t.check(
+        "chain_head missing empty",
+        transcript_chain_head(db, String("c1"), 9) == String(),
+    )
+    # Representation independence: same bytes inline (c2) vs blob (c3).
+    var hb = String(
+        "sha256:57a256c65db5af18f8a04c7a42df26c3009dd01381fbaaaec7b432fc30d4c8d0"
+    )
+    _ = conv_open(db, String("c2"), String("actor@0"), String(), -1, now)
+    _ = conv_open(db, String("c3"), String("actor@0"), String(), -1, now)
+    _ = blob_put(db, hb, String("68656c6c6f2d626c6f62"), now)
+    st = transcript_append(
+        db, String("c2"), 0, 0, String("user"), String(), String(),
+        String("hello-blob"), True, String(), String(), -1, now,
+    )
+    t.check("repr inline inserted", st == "inserted")
+    st = transcript_append(
+        db, String("c3"), 0, 0, String("user"), String(), String(),
+        String(), False, hb, String(), -1, now,
+    )
+    t.check("repr blob inserted", st == "inserted")
+    t.check(
+        "representation independence",
+        transcript_chain_head(db, String("c2"), 0)
+        == transcript_chain_head(db, String("c3"), 0),
+    )
+    # UTF-8 byte sizing: "héllo" is 6 bytes, 5 chars.
+    st = transcript_append(
+        db, String("c2"), 1, 0, String("user"), String(), String(),
+        String("héllo"), True, String(), String(), -1, now,
+    )
+    t.check("utf8 append inserted", st == "inserted")
+    var urows = transcript_read_range(db, String("c2"), 1, 1)
+    t.check("utf8 content_size bytes", urows.rows[0][8].text == "6")
+    t.check(
+        "utf8 content_hash",
+        urows.rows[0][7].text
+        == "sha256:3c48591d8d098a4538f5e013dfcf406e948eac4d3277b10bf614e295d6068179",
+    )
+    # CHECK constraints reject bad role and text+ref both set.
+    var trejected = False
+    try:
+        _ = transcript_append(
+            db, String("c2"), 2, 0, String("bogus"), String(), String(),
+            String("x"), True, String(), String(), -1, now,
+        )
+    except:
+        trejected = True
+    t.check("bad role rejected", trejected)
+    trejected = False
+    try:
+        _ = transcript_append(
+            db, String("c2"), 2, 0, String("user"), String(), String(),
+            String("x"), True, hb, String(), -1, now,
+        )
+    except:
+        trejected = True
+    t.check("text+ref rejected", trejected)
 
     # Pool reconnect: kill our own backend server-side. The dead slot
     # must redial (and drop its prepared statements) instead of

@@ -156,6 +156,13 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
+            "CREATE TABLE IF NOT EXISTS mx_idem_keys ("
+            "key TEXT PRIMARY KEY, body_hash TEXT NOT NULL, "
+            "created_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
             "CREATE TABLE IF NOT EXISTS mx_dead_letters ("
             "id TEXT PRIMARY KEY, target TEXT NOT NULL, body TEXT NOT NULL, "
             "reason TEXT NOT NULL, failed_ms BIGINT NOT NULL)"
@@ -1393,6 +1400,44 @@ def load_reply[D: DBStore & Movable & Deinitable](
     out.append(_value(result, 0, 0))
     out.append(_value(result, 0, 1))
     return Optional[List[String]](out^)
+
+
+def load_idem_key[D: DBStore & Movable & Deinitable](
+    mut store: D, key: String
+) raises -> String:
+    """Stored body hash for an idempotency key, or "" when unseen."""
+    var result = store.query(
+        String("SELECT body_hash FROM mx_idem_keys WHERE key = $1"),
+        _params1(key),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return String()
+    return _value(result, 0, 0)
+
+
+def record_idem_key[D: DBStore & Movable & Deinitable](
+    mut store: D, key: String, body_hash: String, now_ms: Int
+) raises -> String:
+    """Plant `body_hash` for `key` if unseen and return "" (ours now);
+    otherwise return the hash already planted. Same key + different hash
+    is the caller's 409 signal."""
+    var params = List[DbValue]()
+    params.append(_txt(key))
+    params.append(_txt(body_hash))
+    params.append(_num(now_ms))
+    var result = store.query(
+        String(
+            "INSERT INTO mx_idem_keys(key, body_hash, created_ms) "
+            "VALUES ($1, $2, $3) ON CONFLICT(key) DO NOTHING "
+            "RETURNING body_hash"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 1:
+        return String()
+    return load_idem_key(store, key.copy())
 
 
 def record_restart[D: DBStore & Movable & Deinitable](

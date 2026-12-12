@@ -39,6 +39,8 @@ from mxpersist.doc_store import (
     TranscriptPage,
     ChainHeadReq,
     BlobGetReq,
+    ResyncReq,
+    ResyncResult,
 )
 from .durable import (
     db_now_ms,
@@ -48,6 +50,7 @@ from .durable import (
     transcript_read_range as d_transcript_read_range,
     transcript_chain_head as d_transcript_chain_head,
     transcript_blob_get as d_transcript_blob_get,
+    transcript_resync_probe as d_transcript_resync_probe,
 )
 
 comptime DOC_MAX_BYTES = 1_048_576
@@ -962,7 +965,7 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
                 self.db, req.conv.copy(), req.seq, req.step, req.role.copy(),
                 req.tool_call_id.copy(), req.tool_name.copy(),
                 req.content_text.copy(), req.has_text, req.content_ref.copy(),
-                req.effect_id.copy(), req.attempt, now,
+                req.effect_id.copy(), req.attempt, now, req.trigger_id.copy(),
             )
             return AppendResult(status)
         except e:
@@ -992,6 +995,7 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
                         _opt_text(result, r, 9),
                         _opt_int(result, r, 10),
                         _text(result, r, 11),
+                        _opt_text(result, r, 12),
                     )
                 )
             return TranscriptPage(rows^)
@@ -1005,6 +1009,17 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         try:
             return d_transcript_chain_head(
                 self.db, req.conv.copy(), req.seq
+            )
+        except e:
+            raise map_pg_error(String(e))
+
+    def transcript_resync_probe(
+        mut self, req: ResyncReq, timeout_ms: Int
+    ) raises -> ResyncResult:
+        _ = self._table(req.schema, req.doc)
+        try:
+            return d_transcript_resync_probe(
+                self.db, req.conv.copy(), req.next_seq, req.trigger_id.copy()
             )
         except e:
             raise map_pg_error(String(e))

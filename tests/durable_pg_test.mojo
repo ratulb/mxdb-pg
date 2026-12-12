@@ -33,6 +33,8 @@ from mxdb_pg.durable import (
     transcript_blob_get,
     transcript_chain_head,
     transcript_read_range,
+    transcript_resync_probe,
+    MX_TRANSCRIPT_MARKER_TEXT,
 )
 from mxdb_pg.net_flare import FlareWire
 from mxdb_pg.pg_wire import PgClient, PgConfig
@@ -501,6 +503,67 @@ def main() raises:
     except:
         trejected = True
     t.check("text+ref rejected", trejected)
+
+    # Cursor resync (P3): faulted turn strands its row (trigger m-fault,
+    # cursor lost); next trigger probes foreign-ahead, appends marker once,
+    # resumes after it; own crash-replay never markers.
+    _ = conv_open(db, String("crs"), String("actor@0"), String(), -1, now)
+    st = transcript_append(
+        db, String("crs"), 0, 0, String("user"), String(), String(),
+        String("stranded"), True, String(), String(), -1, now,
+        String("m-fault"),
+    )
+    t.check("resync strand inserted", st == "inserted")
+    var pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"))
+    t.check(
+        "probe foreign strand",
+        pr.head_seq == 0 and pr.marker_seq == -1 and pr.foreign_ahead,
+    )
+    st = transcript_append(
+        db, String("crs"), 1, 0, String("system"), String(), String(),
+        String(MX_TRANSCRIPT_MARKER_TEXT), True, String(), String(), -1, now,
+        String("m-next"),
+    )
+    t.check("resync marker inserted", st == "inserted")
+    pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"))
+    t.check(
+        "probe own marker found",
+        pr.head_seq == 1 and pr.marker_seq == 1,
+    )
+    st = transcript_append(
+        db, String("crs"), 2, 0, String("user"), String(), String(),
+        String("u2"), True, String(), String(), -1, now, String("m-next"),
+    )
+    t.check("resync resume append inserted", st == "inserted")
+    var rrows = transcript_read_range(db, String("crs"), 0, 2)
+    t.check(
+        "read_range trigger ids",
+        len(rrows.rows) == 3
+        and rrows.rows[0][12].text == "m-fault"
+        and rrows.rows[1][12].text == "m-next"
+        and rrows.rows[1][5].text == String(MX_TRANSCRIPT_MARKER_TEXT),
+    )
+    t.check(
+        "chain intact through marker",
+        transcript_chain_head(db, String("crs"), 2).byte_length() == 71,
+    )
+    _ = conv_open(db, String("cr2"), String("actor@0"), String(), -1, now)
+    st = transcript_append(
+        db, String("cr2"), 0, 0, String("user"), String(), String(),
+        String("own"), True, String(), String(), -1, now, String("m-own"),
+    )
+    t.check("own-replay row inserted", st == "inserted")
+    pr = transcript_resync_probe(db, String("cr2"), 0, String("m-own"))
+    t.check(
+        "probe own rows not foreign",
+        pr.head_seq == 0 and pr.marker_seq == -1 and not pr.foreign_ahead,
+    )
+    _ = conv_open(db, String("cr3"), String("actor@0"), String(), -1, now)
+    pr = transcript_resync_probe(db, String("cr3"), 0, String("m-next"))
+    t.check(
+        "probe empty conv",
+        pr.head_seq == -1 and pr.marker_seq == -1 and not pr.foreign_ahead,
+    )
 
     # Two-connection concurrency (step 2.8; closes the PGlite caveat):
     # claim CAS, completion race, append race, and the 4b advisory lock

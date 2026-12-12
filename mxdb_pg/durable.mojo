@@ -1,6 +1,13 @@
 from mxpersist.db_store import DBStore, DbResult, DbValue
+from mxpersist.doc_store import ResyncResult
 
 comptime MX_DURABLE_SCHEMA_VERSION = 1
+
+# Cursor-resync marker row text (P3). The probe identifies marker rows by
+# exact text + role 'system' + trigger_id; fixtures append this literal.
+comptime MX_TRANSCRIPT_MARKER_TEXT = (
+    "previous turn faulted; rows above were not committed"
+)
 comptime MX_DB_TIMEOUT_MS = 5000
 
 
@@ -234,7 +241,8 @@ def durable_ddl() -> List[String]:
             "role TEXT NOT NULL CHECK (role IN ('system','user','assistant','tool_call','tool_result')), "
             "tool_call_id TEXT, tool_name TEXT, content_text TEXT, content_ref TEXT, "
             "content_hash TEXT NOT NULL, content_size BIGINT NOT NULL, "
-            "effect_id TEXT, attempt INTEGER, prev_hash TEXT NOT NULL, "
+            "effect_id TEXT, attempt INTEGER, trigger_id TEXT, "
+            "prev_hash TEXT NOT NULL, "
             "chain_hash TEXT NOT NULL, created_ms BIGINT NOT NULL, "
             "PRIMARY KEY (conv_id, seq), "
             "CHECK ((content_text IS NOT NULL) <> (content_ref IS NOT NULL)))"
@@ -244,6 +252,19 @@ def durable_ddl() -> List[String]:
         String(
             "CREATE INDEX IF NOT EXISTS mx_transcript_effect "
             "ON mx_transcript (effect_id) WHERE effect_id IS NOT NULL"
+        )
+    )
+    # P3 additive migration for pre-existing tables (idempotent; runs on
+    # every init_durable_schema, like the rest of the DDL list).
+    out.append(
+        String(
+            "ALTER TABLE mx_transcript ADD COLUMN IF NOT EXISTS trigger_id TEXT"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_transcript_trigger "
+            "ON mx_transcript (conv_id, trigger_id)"
         )
     )
     return out^
@@ -1949,14 +1970,15 @@ def transcript_append[D: DBStore & Movable & Deinitable](
     mut store: D, conv_id: String, seq: Int, step: Int, role: String,
     tool_call_id: String, tool_name: String, content_text: String,
     has_text: Bool, content_ref: String, effect_id: String, attempt: Int,
-    now_ms: Int,
+    now_ms: Int, trigger_id: String = String(""),
 ) raises -> String:
     """Append one transcript row idempotently (hash-chained server-side).
-    Empty tool_call_id/tool_name/content_ref/effect_id and attempt < 0 are
-    NULL; content is inline iff has_text, else content_ref names a blob.
-    Returns one of: inserted, same, diverged, gap, missing_content.
-    effect_id/attempt sit outside the chain (crash replay from a different
-    attempt still compares equal)."""
+    Empty tool_call_id/tool_name/content_ref/effect_id/trigger_id and
+    attempt < 0 are NULL; content is inline iff has_text, else content_ref
+    names a blob. Returns one of: inserted, same, diverged, gap,
+    missing_content. effect_id/attempt/trigger_id sit outside the chain
+    (crash replay from a different attempt still compares equal; trigger_id
+    is the delivery id that caused the appending turn, for cursor resync)."""
     var params = List[DbValue]()
     params.append(_txt(conv_id))
     params.append(_num(seq))
@@ -1969,6 +1991,7 @@ def transcript_append[D: DBStore & Movable & Deinitable](
     params.append(_opt_txt(effect_id))
     params.append(DbValue(attempt < 0, String(attempt)))
     params.append(_num(now_ms))
+    params.append(_opt_txt(trigger_id))
     var result = store.query(
         String(
             "WITH prev AS ("
@@ -1996,10 +2019,12 @@ def transcript_append[D: DBStore & Movable & Deinitable](
             "), ins AS ("
             "  INSERT INTO mx_transcript(conv_id, seq, step, role, tool_call_id, tool_name, "
             "                            content_text, content_ref, content_hash, content_size, "
-            "                            effect_id, attempt, prev_hash, chain_hash, created_ms) "
+            "                            effect_id, attempt, prev_hash, chain_hash, created_ms, "
+            "                            trigger_id) "
             "  SELECT $1::text, $2::int, $3::int, $4::text, $5::text, $6::text, "
             "         $7::text, $8::text, r.content_hash, r.content_size, "
-            "         $9::text, $10::int, r.prev_hash, r.chain_hash, $11::bigint "
+            "         $9::text, $10::int, r.prev_hash, r.chain_hash, $11::bigint, "
+            "         $12::text "
             "    FROM ready r "
             "  ON CONFLICT (conv_id, seq) DO NOTHING "
             "  RETURNING chain_hash"
@@ -2025,7 +2050,7 @@ def transcript_read_range[D: DBStore & Movable & Deinitable](
 ) raises -> DbResult:
     """Rows seq..to_seq in order. Columns: seq, step, role, tool_call_id,
     tool_name, content_text, content_ref, content_hash, content_size,
-    effect_id, attempt, chain_hash."""
+    effect_id, attempt, chain_hash, trigger_id."""
     var params = List[DbValue]()
     params.append(_txt(conv_id))
     params.append(_num(from_seq))
@@ -2033,7 +2058,8 @@ def transcript_read_range[D: DBStore & Movable & Deinitable](
     return store.query(
         String(
             "SELECT seq, step, role, tool_call_id, tool_name, content_text, "
-            "content_ref, content_hash, content_size, effect_id, attempt, chain_hash "
+            "content_ref, content_hash, content_size, effect_id, attempt, chain_hash, "
+            "trigger_id "
             "FROM mx_transcript "
             "WHERE conv_id = $1::text AND seq >= $2::int AND seq <= $3::int "
             "ORDER BY seq"
@@ -2061,6 +2087,46 @@ def transcript_chain_head[D: DBStore & Movable & Deinitable](
     if len(result.rows) == 0:
         return String()
     return _value(result, 0, 0)
+
+
+def transcript_resync_probe[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, next_seq: Int, trigger_id: String
+) raises -> ResyncResult:
+    """Cursor-resync probe (P3, derived from the reviewer's turnStartSmart;
+    SQL flagged for reconciliation when his draft remainder arrives).
+    head_seq: max seq in the conv (-1 when empty). marker_seq: max seq of
+    this trigger's own resync marker row (-1 when none). foreign_ahead:
+    some row at seq >= next_seq carries a different (or NULL) trigger_id —
+    i.e. rows stranded by a faulted turn, not this turn's crash-replay."""
+
+
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(_num(next_seq))
+    params.append(_opt_txt(trigger_id))
+    var sql = String(
+        "SELECT "
+        "(SELECT max(seq) FROM mx_transcript WHERE conv_id = $1::text) AS head_seq, "
+        "(SELECT max(seq) FROM mx_transcript WHERE conv_id = $1::text "
+        " AND trigger_id = $3::text AND role = 'system' AND content_text = '"
+    ) + String(MX_TRANSCRIPT_MARKER_TEXT) + String(
+        "') AS marker_seq, "
+        "EXISTS (SELECT 1 FROM mx_transcript WHERE conv_id = $1::text "
+        "AND seq >= $2::int AND trigger_id IS DISTINCT FROM $3::text) "
+        "AS foreign_ahead"
+    )
+    var result = store.query(sql, params, MX_DB_TIMEOUT_MS)
+    var head_seq = -1
+    var marker_seq = -1
+    var foreign_ahead = False
+    if len(result.rows) > 0 and len(result.rows[0]) >= 3:
+        if not result.rows[0][0].is_null:
+            head_seq = Int(result.rows[0][0].text.copy())
+        if not result.rows[0][1].is_null:
+            marker_seq = Int(result.rows[0][1].text.copy())
+        if not result.rows[0][2].is_null:
+            foreign_ahead = result.rows[0][2].text.copy() == String("t") or result.rows[0][2].text.copy() == String("true")
+    return ResyncResult(head_seq, marker_seq, foreign_ahead)
 
 
 def transcript_blob_get[D: DBStore & Movable & Deinitable](

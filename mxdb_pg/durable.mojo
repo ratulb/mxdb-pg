@@ -698,7 +698,7 @@ def claim_inbox_msg[D: DBStore & Movable & Deinitable](
             String(
                 "UPDATE mx_inbox i SET status = 'processing', owner = $2, "
                 "owner_epoch = $3, claimed_ms = $4, updated_ms = $4 "
-                "WHERE i.msg_id = $1 AND (i.status = 'new'"
+                "WHERE i.msg_id = $1 AND i.receiver = $5 AND (i.status = 'new'"
             )
             + buffered_clause.copy()
             + String(

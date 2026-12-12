@@ -59,6 +59,9 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS payload_hash TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS attempt BIGINT NOT NULL DEFAULT 0"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS effect_class TEXT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS claimed_by TEXT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS claimed_epoch BIGINT"))
+    out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS won_attempt INTEGER"))
     out.append(String("ALTER TABLE mx_instances ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS kind TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS in_reply_to TEXT"))
@@ -172,6 +175,26 @@ def durable_ddl() -> List[String]:
         String(
             "CREATE TABLE IF NOT EXISTS mx_restart_counts ("
             "key TEXT PRIMARY KEY, count BIGINT NOT NULL, updated_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_effect_attempts ("
+            "effect_id TEXT NOT NULL, attempt INTEGER NOT NULL, "
+            "claimed_by TEXT, claimed_epoch BIGINT, started_ms BIGINT NOT NULL, "
+            "ended_ms BIGINT, outcome TEXT NOT NULL, backend TEXT, model TEXT, "
+            "tokens_in BIGINT, tokens_out BIGINT, "
+            "PRIMARY KEY (effect_id, attempt))"
+        )
+    )
+    out.append(
+        String(
+            "CREATE OR REPLACE VIEW mx_effect_billing AS "
+            "SELECT effect_id, count(*) AS attempts, "
+            "count(*) FILTER (WHERE outcome = 'won') AS won, "
+            "coalesce(sum(tokens_in), 0) AS tokens_in, "
+            "coalesce(sum(tokens_out), 0) AS tokens_out "
+            "FROM mx_effect_attempts GROUP BY effect_id"
         )
     )
     out.append(
@@ -1052,6 +1075,74 @@ def prune_txn_in_schema[D: DBStore & Movable & Deinitable](
     return len(result.rows)
 
 
+def _claim_params(claimed_by: String, claimed_epoch: Int) -> List[DbValue]:
+    var out = List[DbValue]()
+    if claimed_by.byte_length() == 0:
+        out.append(DbValue(True, String()))
+        out.append(DbValue(True, String()))
+    else:
+        out.append(DbValue(False, claimed_by.copy()))
+        out.append(DbValue(False, String(claimed_epoch)))
+    return out^
+
+
+def plant_effect_intent[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    effect_id: String,
+    actor: String,
+    scope: String,
+    generation: Int,
+    payload_hash: String,
+    effect_class: String,
+    claimed_by: String,
+    claimed_epoch: Int,
+    now_ms: Int,
+) raises -> Bool:
+    """Plant intent row (attempt 0) plus its 'started' attempt row.
+    Returns True only when the intent row is new. claimed_by/claimed_epoch
+    are NULL in lease-less (scheduler-only) mode."""
+    var claim = _claim_params(claimed_by.copy(), claimed_epoch.copy())
+    var params = List[DbValue]()
+    params.append(_txt(effect_id))
+    params.append(_txt(actor))
+    params.append(_txt(scope))
+    params.append(_num(generation))
+    params.append(_txt(payload_hash))
+    params.append(_txt(effect_class))
+    params.append(_num(now_ms))
+    params.append(claim[0].copy())
+    params.append(claim[1].copy())
+    var result = store.query(
+        String(
+            "INSERT INTO mx_effects("
+            "effect_id, actor, scope, generation, status, created_ms, "
+            "payload_hash, effect_class, attempt, claimed_by, claimed_epoch) "
+            "VALUES ($1, $2, $3, $4, 'intent', $7, $5, $6, 0, $8, $9) "
+            "ON CONFLICT(effect_id) DO NOTHING RETURNING effect_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(result.rows) == 0:
+        return False
+    var params2 = List[DbValue]()
+    params2.append(_txt(effect_id))
+    params2.append(claim[0].copy())
+    params2.append(claim[1].copy())
+    params2.append(_num(now_ms))
+    _ = store.query(
+        String(
+            "INSERT INTO mx_effect_attempts("
+            "effect_id, attempt, claimed_by, claimed_epoch, started_ms, outcome) "
+            "VALUES ($1, 0, $2, $3, $4, 'started') "
+            "ON CONFLICT(effect_id, attempt) DO NOTHING"
+        ),
+        params2,
+        MX_DB_TIMEOUT_MS,
+    )
+    return True
+
+
 def record_effect_result[D: DBStore & Movable & Deinitable](
     mut store: D,
     effect_id: String,
@@ -1060,8 +1151,19 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
     generation: Int,
     status: String,
     result: String,
+    attempt: Int,
+    backend: String,
+    model: String,
+    tokens_in: Int,
+    tokens_out: Int,
     now_ms: Int,
-) raises:
+) raises -> Bool:
+    """First-writer-wins completion across attempts. Returns True when this
+    attempt won (the effect row settled on its result); False means another
+    attempt already won and this completion is logged 'lost' with its usage.
+    attempt < 0 marks a legacy/log-only completion (no attempt row, no
+    won_attempt). Data-modifying CTEs always run, so the attempt row is
+    written either way."""
     var params = List[DbValue]()
     params.append(_txt(effect_id))
     params.append(_txt(actor))
@@ -1069,22 +1171,36 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
     params.append(_num(generation))
     params.append(_txt(status))
     params.append(_txt(result))
+    params.append(_num(attempt))
+    params.append(_txt(backend))
+    params.append(_txt(model))
+    params.append(_num(tokens_in))
+    params.append(_num(tokens_out))
     params.append(_num(now_ms))
-    params.append(_num(now_ms))
-    _ = store.query(
+    var settled = store.query(
         String(
+            "WITH w AS ("
             "INSERT INTO mx_effects("
-            "effect_id, actor, scope, generation, status, result, created_ms, updated_ms) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
-            # A recorded completion is immutable: settling an unknown
-            # outcome must never overwrite it (replay would diverge).
+            "effect_id, actor, scope, generation, status, result, "
+            "created_ms, updated_ms, won_attempt) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $12, $12, NULLIF($7, -1)) "
             "ON CONFLICT(effect_id) DO UPDATE SET status = EXCLUDED.status, "
-            "result = EXCLUDED.result, updated_ms = EXCLUDED.updated_ms "
-            "WHERE mx_effects.status IN ('intent', 'pending')"
+            "result = EXCLUDED.result, won_attempt = EXCLUDED.won_attempt, "
+            "updated_ms = EXCLUDED.updated_ms "
+            "WHERE mx_effects.status IN ('intent', 'pending') "
+            "RETURNING effect_id), a AS ("
+            "UPDATE mx_effect_attempts t SET ended_ms = $12, "
+            "outcome = CASE WHEN EXISTS (SELECT 1 FROM w) "
+            "THEN 'won' ELSE 'lost' END, "
+            "backend = $8, model = $9, tokens_in = $10, tokens_out = $11 "
+            "WHERE t.effect_id = $1 AND t.attempt = $7 "
+            "RETURNING t.attempt) "
+            "SELECT (SELECT count(*) FROM w) AS won"
         ),
         params,
         MX_DB_TIMEOUT_MS,
     )
+    return len(settled.rows) > 0 and _value(settled, 0, 0) == String("1")
 
 
 def db_now_ms[D: DBStore & Movable & Deinitable](mut store: D) raises -> Int:
@@ -1164,11 +1280,11 @@ def load_effect[D: DBStore & Movable & Deinitable](
     mut store: D, effect_id: String
 ) raises -> DbResult:
     """Read one effect row: status, result, deadline_ms, peer, payload_hash,
-    effect_class, attempt."""
+    effect_class, attempt, claimed_by, claimed_epoch, won_attempt."""
     return store.query(
         String(
             "SELECT status, result, deadline_ms, peer, payload_hash, "
-            "effect_class, attempt "
+            "effect_class, attempt, claimed_by, claimed_epoch, won_attempt "
             "FROM mx_effects WHERE effect_id = $1"
         ),
         _params1(effect_id),
@@ -1205,28 +1321,84 @@ def complete_effect[D: DBStore & Movable & Deinitable](
 
 
 def claim_effect_retry[D: DBStore & Movable & Deinitable](
-    mut store: D, effect_id: String, now_ms: Int
-) raises -> Bool:
-    """Claim a repeatable effect for a fresh attempt after a crash.
+    mut store: D,
+    effect_id: String,
+    expected_attempt: Int,
+    payload_hash: String,
+    claimed_by: String,
+    claimed_epoch: Int,
+    now_ms: Int,
+) raises -> Int:
+    """Claim a crashed repeatable intent for a fresh attempt, CAS-style.
 
-    Only a still-pending intent row of class 'repeatable' can be claimed;
-    the claim bumps the attempt counter and clears any stale result, so
-    first-writer-wins then applies per attempt. Returns False when the row
-    is missing, already terminal, or not repeatable.
-    """
+    Succeeds only when every predicate holds in one UPDATE: still 'intent',
+    class 'repeatable', attempt still == expected_attempt, payload hash
+    identical, and the previous owner is dead (no live lease row matches its
+    (instance, epoch) at now_ms; NULL claimer is always claimable). The
+    previous 'started' attempt rows settle 'abandoned' and the new attempt
+    is logged 'started'. Returns the NEW attempt number, 0 when not claimed.
+    The caller must execute under the returned attempt."""
+    var claim = _claim_params(claimed_by.copy(), claimed_epoch.copy())
     var params = List[DbValue]()
     params.append(_txt(effect_id))
+    params.append(_num(expected_attempt))
+    params.append(_txt(payload_hash))
+    params.append(claim[0].copy())
+    params.append(claim[1].copy())
     params.append(_num(now_ms))
     var claimed = store.query(
         String(
-            "UPDATE mx_effects SET attempt = attempt + 1, result = NULL, "
-            "updated_ms = $2 WHERE effect_id = $1 AND status = 'intent' "
-            "AND effect_class = 'repeatable' RETURNING effect_id"
+            "WITH c AS ("
+            "UPDATE mx_effects e SET attempt = e.attempt + 1, result = NULL, "
+            "claimed_by = $4, claimed_epoch = $5, updated_ms = $6 "
+            "WHERE e.effect_id = $1 AND e.status = 'intent' "
+            "AND e.effect_class = 'repeatable' AND e.attempt = $2 "
+            "AND e.payload_hash = $3 "
+            "AND (e.claimed_by IS NULL OR NOT EXISTS ("
+            "SELECT 1 FROM mx_lease l WHERE l.instance = e.claimed_by "
+            "AND l.epoch = e.claimed_epoch AND l.lease_until_ms >= $6)) "
+            "RETURNING e.effect_id, e.attempt), prev AS ("
+            "UPDATE mx_effect_attempts a SET outcome = 'abandoned', "
+            "ended_ms = $6 FROM c WHERE a.effect_id = c.effect_id "
+            "AND a.outcome = 'started' AND a.attempt < c.attempt "
+            "RETURNING a.attempt) "
+            "INSERT INTO mx_effect_attempts("
+            "effect_id, attempt, claimed_by, claimed_epoch, started_ms, outcome) "
+            "SELECT c.effect_id, c.attempt, $4, $5, $6, 'started' FROM c "
+            "RETURNING attempt"
         ),
         params,
         MX_DB_TIMEOUT_MS,
     )
-    return len(claimed.rows) > 0
+    if len(claimed.rows) == 0:
+        return 0
+    return _number(_value(claimed, 0, 0))
+
+
+def load_effect_attempts[D: DBStore & Movable & Deinitable](
+    mut store: D, effect_id: String
+) raises -> List[List[String]]:
+    """Attempt rows for one effect: attempt, claimed_by, claimed_epoch,
+    started_ms, ended_ms, outcome, backend, model, tokens_in, tokens_out."""
+    var result = store.query(
+        String(
+            "SELECT attempt, claimed_by, claimed_epoch, started_ms, "
+            "ended_ms, outcome, backend, model, tokens_in, tokens_out "
+            "FROM mx_effect_attempts WHERE effect_id = $1 ORDER BY attempt"
+        ),
+        _params1(effect_id),
+        MX_DB_TIMEOUT_MS,
+    )
+    var rows = List[List[String]]()
+    for row in result.rows:
+        var out = List[String]()
+        for value in row:
+            if value.is_null:
+                out.append(String())
+            else:
+                out.append(value.text.copy())
+        rows.append(out^)
+    return rows^
 
 
 def set_expired_result[D: DBStore & Movable & Deinitable](

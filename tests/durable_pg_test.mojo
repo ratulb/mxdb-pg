@@ -607,12 +607,47 @@ def main() raises:
         5000,
     )
     t.check(
-        "billing counts timeout+late",
+        "billing counts late (timeout relabelled by late arrival)",
         len(bill.rows) == 1
-        and bill.rows[0][0].text == "1"
+        and bill.rows[0][0].text == "0"
         and bill.rows[0][1].text == "1"
         and bill.rows[0][2].text == "0"
         and bill.rows[0][3].text == "11",
+    )
+    _ = db.query(
+        String("DELETE FROM mx_effect_attempts WHERE effect_id = 'fx:timeout2'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_effects WHERE effect_id = 'fx:timeout2'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = plant_effect_intent(
+        db, String("fx:timeout2"), String("a"), String("0"), 1,
+        String("hash-timeout2"), String("repeatable"), String("instA"), 1, now,
+    )
+    _ = record_effect_result(
+        db, String("fx:timeout2"), String("a"), String("0"), 1,
+        String("fault"), String("synth"), 0, String(""), String(""),
+        0, 0, now, String("timeout"),
+    )
+    var bill2_params = List[DbValue]()
+    bill2_params.append(DbValue(False, String("fx:timeout2")))
+    var bill2 = db.query(
+        String(
+            "SELECT timeouts, lates, tokens_in "
+            "FROM mx_effect_billing WHERE effect_id = $1"
+        ),
+        bill2_params^,
+        5000,
+    )
+    t.check(
+        "billing counts bare timeout",
+        len(bill2.rows) == 1
+        and bill2.rows[0][0].text == "1"
+        and bill2.rows[0][1].text == "0",
     )
     _ = conv_open(db, String("race1"), String("a@0"), String(), -1, now)
     _ = conv_open(db2, String("race1"), String("a@0"), String(), -1, now)

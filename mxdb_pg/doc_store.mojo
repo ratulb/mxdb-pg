@@ -41,6 +41,7 @@ from mxpersist.doc_store import (
     BlobGetReq,
 )
 from .durable import (
+    db_now_ms,
     conv_open as d_conv_open,
     blob_put as d_blob_put,
     transcript_append as d_transcript_append,
@@ -933,9 +934,10 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
     def conv_open(mut self, req: ConvOpenReq, timeout_ms: Int) raises -> Bool:
         _ = self._table(req.schema, req.doc)
         try:
+            var now = req.now_ms if req.now_ms > 0 else db_now_ms(self.db)
             return d_conv_open(
                 self.db, req.conv.copy(), req.actor.copy(),
-                req.parent_conv.copy(), req.fork_seq, req.now_ms,
+                req.parent_conv.copy(), req.fork_seq, now,
             )
         except e:
             raise map_pg_error(String(e))
@@ -943,8 +945,9 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
     def blob_put(mut self, req: BlobPutReq, timeout_ms: Int) raises -> String:
         _ = self._table(req.schema, req.doc)
         try:
+            var now = req.now_ms if req.now_ms > 0 else db_now_ms(self.db)
             return d_blob_put(
-                self.db, req.hash.copy(), req.bytes_hex.copy(), req.now_ms
+                self.db, req.hash.copy(), req.bytes_hex.copy(), now
             )
         except e:
             raise map_pg_error(String(e))
@@ -954,11 +957,12 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
     ) raises -> AppendResult:
         _ = self._table(req.schema, req.doc)
         try:
+            var now = req.now_ms if req.now_ms > 0 else db_now_ms(self.db)
             var status = d_transcript_append(
                 self.db, req.conv.copy(), req.seq, req.step, req.role.copy(),
                 req.tool_call_id.copy(), req.tool_name.copy(),
                 req.content_text.copy(), req.has_text, req.content_ref.copy(),
-                req.effect_id.copy(), req.attempt, req.now_ms,
+                req.effect_id.copy(), req.attempt, now,
             )
             return AppendResult(status)
         except e:

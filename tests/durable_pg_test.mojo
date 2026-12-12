@@ -16,6 +16,7 @@ from mxdb_pg.durable import (
     init_durable_schema,
     list_dead_letters,
     load_effect,
+    load_effect_attempts,
     load_effect_rows_for_actor,
     load_inbox_row,
     plant_effect_intent,
@@ -561,6 +562,58 @@ def main() raises:
         0, 0, now,
     )
     t.check("completion race first wins", won_first and not won_second)
+    # P2: synthesized timeout wins labelled 'timeout'; the real late
+    # completion is recorded 'late' with usage kept; billing counts both.
+    _ = db.query(
+        String("DELETE FROM mx_effect_attempts WHERE effect_id = 'fx:timeout'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_effects WHERE effect_id = 'fx:timeout'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = plant_effect_intent(
+        db, String("fx:timeout"), String("a"), String("0"), 1,
+        String("hash-timeout"), String("repeatable"), String("instA"), 1, now,
+    )
+    var synth_won = record_effect_result(
+        db, String("fx:timeout"), String("a"), String("0"), 1,
+        String("fault"), String("synth"), 0, String(""), String(""),
+        0, 0, now, String("timeout"),
+    )
+    var late_won = record_effect_result(
+        db, String("fx:timeout"), String("a"), String("0"), 1,
+        String("done"), String("real"), 0, String("groq"), String("m1"),
+        11, 7, now, String("late"),
+    )
+    t.check("timeout synth wins race", synth_won)
+    t.check("late completion does not win", not late_won)
+    var attempts = load_effect_attempts(db, String("fx:timeout"))
+    t.check("attempt labelled late", len(attempts) == 1 and attempts[0][5] == "late")
+    t.check(
+        "late usage kept",
+        len(attempts) == 1 and attempts[0][6] == "groq" and attempts[0][8] == "11",
+    )
+    var bill_params = List[DbValue]()
+    bill_params.append(DbValue(False, String("fx:timeout")))
+    var bill = db.query(
+        String(
+            "SELECT timeouts, lates, won, tokens_in "
+            "FROM mx_effect_billing WHERE effect_id = $1"
+        ),
+        bill_params^,
+        5000,
+    )
+    t.check(
+        "billing counts timeout+late",
+        len(bill.rows) == 1
+        and bill.rows[0][0].text == "1"
+        and bill.rows[0][1].text == "1"
+        and bill.rows[0][2].text == "0"
+        and bill.rows[0][3].text == "11",
+    )
     _ = conv_open(db, String("race1"), String("a@0"), String(), -1, now)
     _ = conv_open(db2, String("race1"), String("a@0"), String(), -1, now)
     var as1 = transcript_append(

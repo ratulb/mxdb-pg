@@ -195,6 +195,8 @@ def durable_ddl() -> List[String]:
             "CREATE OR REPLACE VIEW mx_effect_billing AS "
             "SELECT effect_id, count(*) AS attempts, "
             "count(*) FILTER (WHERE outcome = 'won') AS won, "
+            "count(*) FILTER (WHERE outcome = 'timeout') AS timeouts, "
+            "count(*) FILTER (WHERE outcome = 'late') AS lates, "
             "coalesce(sum(tokens_in), 0) AS tokens_in, "
             "coalesce(sum(tokens_out), 0) AS tokens_out "
             "FROM mx_effect_attempts GROUP BY effect_id"
@@ -1374,13 +1376,20 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
     tokens_in: Int,
     tokens_out: Int,
     now_ms: Int,
+    outcome_hint: String = String(""),
 ) raises -> Bool:
     """First-writer-wins completion across attempts. Returns True when this
     attempt won (the effect row settled on its result); False means another
-    attempt already won and this completion is logged 'lost' with its usage.
+    attempt already won and this completion is logged with its usage.
     attempt < 0 marks a legacy/log-only completion (no attempt row, no
     won_attempt). Data-modifying CTEs always run, so the attempt row is
-    written either way."""
+    written either way.
+
+    outcome_hint (P2): 'timeout' marks a synthesized overdue timeout
+    winning the race (labelled 'timeout', not 'won'); 'late' marks the
+    real completion arriving after that synthesis (labelled 'late',
+    usage kept). 'lost' keeps meaning another attempt won. A row
+    already settled 'won' is never relabelled or overwritten."""
     var params = List[DbValue]()
     params.append(_txt(effect_id))
     params.append(_txt(actor))
@@ -1394,6 +1403,7 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
     params.append(_num(tokens_in))
     params.append(_num(tokens_out))
     params.append(_num(now_ms))
+    params.append(_txt(outcome_hint))
     var settled = store.query(
         String(
             "WITH w AS ("
@@ -1407,9 +1417,15 @@ def record_effect_result[D: DBStore & Movable & Deinitable](
             "WHERE mx_effects.status IN ('intent', 'pending') "
             "RETURNING effect_id), a AS ("
             "UPDATE mx_effect_attempts t SET ended_ms = $12, "
-            "outcome = CASE WHEN EXISTS (SELECT 1 FROM w) "
-            "THEN 'won' ELSE 'lost' END, "
-            "backend = $8, model = $9, tokens_in = $10, tokens_out = $11 "
+            "outcome = CASE WHEN t.outcome = 'won' THEN 'won' "
+            "WHEN EXISTS (SELECT 1 FROM w) AND $13 = 'timeout' THEN 'timeout' "
+            "WHEN EXISTS (SELECT 1 FROM w) THEN 'won' "
+            "WHEN t.outcome = 'timeout' THEN 'late' "
+            "ELSE 'lost' END, "
+            "backend = CASE WHEN t.outcome = 'won' THEN backend ELSE $8 END, "
+            "model = CASE WHEN t.outcome = 'won' THEN model ELSE $9 END, "
+            "tokens_in = CASE WHEN t.outcome = 'won' THEN tokens_in ELSE $10 END, "
+            "tokens_out = CASE WHEN t.outcome = 'won' THEN tokens_out ELSE $11 END "
             "WHERE t.effect_id = $1 AND t.attempt = $7 "
             "RETURNING t.attempt) "
             "SELECT (SELECT count(*) FROM w) AS won"

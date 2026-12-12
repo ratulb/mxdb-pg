@@ -453,9 +453,15 @@ def set_outbox_seq[
 
 
 def claim_outbox[D: DBStore & Movable & Deinitable](
-    mut store: D, node: String, owner: String, epoch: Int, now_ms: Int
+    mut store: D,
+    node: String,
+    owner: String,
+    epoch: Int,
+    now_ms: Int,
+    after_id: String,
 ) raises -> Optional[List[String]]:
-    """Claim the next due outbox row for `node`, stamping (owner, epoch).
+    """Claim the next due outbox row for `node` with id > after_id,
+    stamping (owner, epoch).
 
     'pending' rows are claimable by anyone. 'in_progress' rows are
     reclaimable only when the recorded owner is NULL or dead (no live
@@ -463,17 +469,21 @@ def claim_outbox[D: DBStore & Movable & Deinitable](
     dead-owner rule claim_inbox_msg applies, so two live copies of a
     host cannot double-claim the same row. A caller with no lease
     identity (owner empty) stamps NULL and gets the legacy behavior.
+    The after_id cursor lets a recovery pass walk every due row once:
+    a just-claimed row is behind the cursor, never re-selected, so the
+    pass drains instead of spinning on its own claims.
     """
     var claim = _claim_params(owner.copy(), epoch.copy())
     var params = List[DbValue]()
     params.append(_txt(node))
     params.append(_num(now_ms))
+    params.append(_txt(after_id))
     _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
     try:
         var result = store.query(
             String(
                 "SELECT id, op, target, body, attempts FROM mx_outbox "
-                "WHERE node = $1 AND next_attempt_ms <= $2 AND ("
+                "WHERE node = $1 AND id > $3 AND next_attempt_ms <= $2 AND ("
                 "status = 'pending' OR (status = 'in_progress' AND ("
                 "owner IS NULL OR NOT EXISTS (SELECT 1 FROM mx_lease l "
                 "WHERE l.instance = mx_outbox.owner "

@@ -813,13 +813,13 @@ def main() raises:
         db, String("ob:1"), String("node-ob"), String("send"), String("peer"),
         String("<m/>"), String("dedupe:ob1"), now,
     )
-    var ob_a = claim_outbox(db, String("node-ob"), String("instA"), 1, now)
+    var ob_a = claim_outbox(db, String("node-ob"), String("instA"), 1, now, String())
     var ob_a_ok = ob_a.__bool__()
     t.check("owner A claims outbox row", ob_a_ok)
     if ob_a_ok:
         var ob_row = ob_a.take()
         t.check("outbox claim returns the row", len(ob_row) > 0 and ob_row[0] == String("ob:1"))
-    var ob_b = claim_outbox(db, String("node-ob"), String("instB"), 1, now)
+    var ob_b = claim_outbox(db, String("node-ob"), String("instB"), 1, now, String())
     t.check("live owner blocks outbox takeover", not ob_b.__bool__())
     var expire_params2 = List[DbValue]()
     expire_params2.append(DbValue(False, String(now - 1000)))
@@ -828,12 +828,26 @@ def main() raises:
         expire_params2^,
         5000,
     )
-    var ob_b2 = claim_outbox(db, String("node-ob"), String("instB"), 1, now)
+    var ob_b2 = claim_outbox(db, String("node-ob"), String("instB"), 1, now, String())
     var ob_b2_ok = ob_b2.__bool__()
     t.check("dead owner outbox takeover after expiry", ob_b2_ok)
     if ob_b2_ok:
         var ob_row2 = ob_b2.take()
         t.check("takeover returns the same row", len(ob_row2) > 0 and ob_row2[0] == String("ob:1"))
+    # Cursor walk: a second due row is reached with after_id = first row's
+    # id, and the walk terminates (no re-selection of claimed rows).
+    _ = enqueue_outbox(
+        db, String("ob:2"), String("node-ob"), String("send"), String("peer"),
+        String("<m2/>"), String("dedupe:ob2"), now,
+    )
+    var ob_c1 = claim_outbox(db, String("node-ob"), String("instB"), 1, now, String("ob:1"))
+    var ob_c1_ok = ob_c1.__bool__()
+    t.check("cursor claim reaches row behind claimed one", ob_c1_ok)
+    if ob_c1_ok:
+        var ob_crow = ob_c1.take()
+        t.check("cursor claim returns second row", len(ob_crow) > 0 and ob_crow[0] == String("ob:2"))
+    var ob_c2 = claim_outbox(db, String("node-ob"), String("instB"), 1, now, String("ob:2"))
+    t.check("cursor walk terminates", not ob_c2.__bool__())
 
     # Pool reconnect: kill our own backend server-side. The dead slot
     # must redial (and drop its prepared statements) instead of

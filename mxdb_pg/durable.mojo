@@ -65,6 +65,9 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_instances ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS kind TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS in_reply_to TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS owner TEXT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS owner_epoch BIGINT"))
+    out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS claimed_ms BIGINT"))
     out.append(
         String(
             "CREATE INDEX IF NOT EXISTS mx_effects_deadline_idx "
@@ -576,18 +579,197 @@ def record_inbox_if_new[D: DBStore & Movable & Deinitable](
     return len(result.rows) > 0
 
 
+def inbox_priors(target: String) -> List[String]:
+    """Allowed-prior table (data, not if/else): which statuses may move to
+    `target`. Terminal states have no outgoing edge; `processing` is only
+    entered via claim_inbox_msg (plus dead-owner reclaim there)."""
+    var out = List[String]()
+    match target:
+        case "processing":
+            out.append(String("new"))
+        case "processed":
+            out.append(String("processing"))
+        case "failed":
+            out.append(String("processing"))
+        case "dead":
+            out.append(String("new"))
+            out.append(String("buffered"))
+            out.append(String("processing"))
+        case "buffered":
+            out.append(String("new"))
+        case "new":
+            out.append(String("buffered"))
+            out.append(String("processing"))
+        case "tombstone":
+            out.append(String("new"))
+        case "expired":
+            out.append(String("processing"))
+    return out^
+
+
 def mark_inbox_status[D: DBStore & Movable & Deinitable](
-    mut store: D, msg_id: String, status: String, now_ms: Int
-) raises:
+    mut store: D,
+    msg_id: String,
+    target: String,
+    owner: String,
+    epoch: Int,
+    now_ms: Int,
+) raises -> Bool:
+    """Conditional mark: only from a table-allowed prior status, and only
+    by the owning (instance, epoch) — NULL owner matches lease-less rows.
+    Returns True iff exactly the claim holder's mark landed."""
+    var priors = inbox_priors(target.copy())
+    if len(priors) == 0:
+        return False
+    var claim = _claim_params(owner.copy(), epoch.copy())
     var params = List[DbValue]()
-    params.append(_txt(status))
-    params.append(_num(now_ms))
+    params.append(_txt(target))
     params.append(_txt(msg_id))
-    _ = store.query(
-        String("UPDATE mx_inbox SET status = $1, updated_ms = $2 WHERE msg_id = $3"),
+    params.append(_num(now_ms))
+    params.append(claim[0].copy())
+    params.append(claim[1].copy())
+    var in_list = String()
+    for i in range(len(priors)):
+        params.append(_txt(priors[i].copy()))
+        if i > 0:
+            in_list += String(", ")
+        in_list += String("$") + String(6 + i)
+    var marked = store.query(
+        String(
+            "UPDATE mx_inbox SET status = $1, updated_ms = $3 "
+            "WHERE msg_id = $2 AND status IN ("
+        )
+        + in_list.copy()
+        + String(
+            ") AND (owner IS NULL OR (owner = $4 AND owner_epoch = $5)) "
+            "RETURNING msg_id"
+        ),
         params,
         MX_DB_TIMEOUT_MS,
     )
+    return len(marked.rows) > 0
+
+
+def claim_inbox_msg[D: DBStore & Movable & Deinitable](
+    mut store: D,
+    msg_id: String,
+    receiver: String,
+    owner: String,
+    epoch: Int,
+    now_ms: Int,
+    allow_buffered: Bool,
+) raises -> Bool:
+    """Claim a row for driving: status -> 'processing' under (owner, epoch).
+
+    Claimable from 'new' (or 'buffered' when allow_buffered, the drain
+    frontier) and from 'processing' when the previous owner is dead (no
+    live lease row matches its instance+epoch at now_ms; NULL owner always
+    claimable). With an owner set, per-actor serialization (4b) refuses
+    while another LIVE owner holds a processing row for the same receiver,
+    serialized cross-process by an advisory xact lock on the receiver.
+    """
+    var claim = _claim_params(owner.copy(), epoch.copy())
+    var params = List[DbValue]()
+    params.append(_txt(msg_id))
+    params.append(claim[0].copy())
+    params.append(claim[1].copy())
+    params.append(_num(now_ms))
+    params.append(_txt(receiver))
+    var buffered_clause = String(" OR i.status = 'buffered'") if allow_buffered else String()
+    var four_b = String()
+    if owner.byte_length() > 0:
+        four_b = String(
+            " AND NOT EXISTS (SELECT 1 FROM mx_inbox o "
+            "WHERE o.receiver = i.receiver AND o.status = 'processing' "
+            "AND o.msg_id <> i.msg_id "
+            "AND NOT (o.owner = $2 AND o.owner_epoch = $3) "
+            "AND EXISTS (SELECT 1 FROM mx_lease l2 "
+            "WHERE l2.instance = o.owner AND l2.epoch = o.owner_epoch "
+            "AND l2.lease_until_ms >= $4))"
+        )
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        _ = store.query(
+            String("SELECT pg_advisory_xact_lock(hashtext($1))"),
+            _params1(receiver.copy()),
+            MX_DB_TIMEOUT_MS,
+        )
+        var claimed = store.query(
+            String(
+                "UPDATE mx_inbox i SET status = 'processing', owner = $2, "
+                "owner_epoch = $3, claimed_ms = $4, updated_ms = $4 "
+                "WHERE i.msg_id = $1 AND (i.status = 'new'"
+            )
+            + buffered_clause.copy()
+            + String(
+                " OR (i.status = 'processing' AND (i.owner IS NULL "
+                "OR NOT EXISTS (SELECT 1 FROM mx_lease l "
+                "WHERE l.instance = i.owner AND l.epoch = i.owner_epoch "
+                "AND l.lease_until_ms >= $4))))"
+            )
+            + four_b.copy()
+            + String(" RETURNING i.msg_id"),
+            params,
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return len(claimed.rows) > 0
+    except e:
+        try:
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+        except:
+            pass
+        raise e
+
+
+def release_inbox_msg[D: DBStore & Movable & Deinitable](
+    mut store: D, msg_id: String, owner: String, epoch: Int, now_ms: Int
+) raises -> Bool:
+    """Owner-only release: processing -> new, owner cleared."""
+    var claim = _claim_params(owner.copy(), epoch.copy())
+    var params = List[DbValue]()
+    params.append(_txt(msg_id))
+    params.append(claim[0].copy())
+    params.append(claim[1].copy())
+    params.append(_num(now_ms))
+    var released = store.query(
+        String(
+            "UPDATE mx_inbox SET status = 'new', owner = NULL, "
+            "owner_epoch = NULL, claimed_ms = NULL, updated_ms = $4 "
+            "WHERE msg_id = $1 AND status = 'processing' "
+            "AND (owner IS NULL OR (owner = $2 AND owner_epoch = $3)) "
+            "RETURNING msg_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(released.rows) > 0
+
+
+def release_own_inbox[D: DBStore & Movable & Deinitable](
+    mut store: D, owner: String, epoch: Int, now_ms: Int
+) raises -> Int:
+    """Release every processing row owned by (owner, epoch) back to new.
+    Used by in-place recovery sweeps: release, then claim."""
+    if owner.byte_length() == 0:
+        return 0
+    var params = List[DbValue]()
+    params.append(_txt(owner))
+    params.append(_num(epoch))
+    params.append(_num(now_ms))
+    var released = store.query(
+        String(
+            "UPDATE mx_inbox SET status = 'new', owner = NULL, "
+            "owner_epoch = NULL, claimed_ms = NULL, updated_ms = $3 "
+            "WHERE status = 'processing' AND owner = $1 AND owner_epoch = $2 "
+            "RETURNING msg_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(released.rows)
 
 
 def load_inbox_corr[D: DBStore & Movable & Deinitable](

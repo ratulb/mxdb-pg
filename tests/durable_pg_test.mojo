@@ -6,7 +6,9 @@ from mxpersist.db_store import DbValue
 from mxdb_pg.db_store import PostgresDB
 from mxdb_pg.durable import (
     blob_put,
+    claim_effect_retry,
     claim_expired_effects,
+    claim_inbox_msg,
     complete_effect,
     conv_open,
     count_dead_letters,
@@ -16,12 +18,14 @@ from mxdb_pg.durable import (
     load_effect,
     load_effect_rows_for_actor,
     load_inbox_row,
+    plant_effect_intent,
     prune_replies,
     prune_resolved_effects,
     prune_txn_in_schema,
     record_dead_letter,
     record_effect,
     record_effect_result,
+    record_inbox_if_new,
     record_waiter_intent,
     set_expired_result,
     transcript_append,
@@ -496,6 +500,145 @@ def main() raises:
     except:
         trejected = True
     t.check("text+ref rejected", trejected)
+
+    # Two-connection concurrency (step 2.8; closes the PGlite caveat):
+    # claim CAS, completion race, append race, and the 4b advisory lock
+    # under real READ COMMITTED with two independent pools.
+    var db2 = make_db()
+    _ = db.query(
+        String("DELETE FROM mx_effect_attempts WHERE effect_id = 'fx:race'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_effects WHERE effect_id = 'fx:race'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_inbox WHERE msg_id = 'm-4b'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_transcript WHERE conv_id = 'race1'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_conv WHERE conv_id = 'race1'"),
+        List[DbValue](),
+        5000,
+    )
+    var ph = String("hash-race")
+    _ = plant_effect_intent(
+        db, String("fx:race"), String("a"), String("0"), 1, ph.copy(),
+        String("repeatable"), String("inst-old"), 1, now,
+    )
+    var w1 = claim_effect_retry(
+        db, String("fx:race"), 0, ph.copy(), String("instA"), 1, now
+    )
+    var w2 = claim_effect_retry(
+        db2, String("fx:race"), 0, ph.copy(), String("instB"), 1, now
+    )
+    t.check(
+        "claim race exactly one winner",
+        (w1 == 1 and w2 == 0) or (w1 == 0 and w2 == 1),
+    )
+    var stale = claim_effect_retry(
+        db2, String("fx:race"), 0, ph.copy(), String("instB"), 1, now
+    )
+    t.check("stale expected refused", stale == 0)
+    var won_attempt = w1 if w1 > 0 else w2
+    var won_first = record_effect_result(
+        db, String("fx:race"), String("a"), String("0"), 1,
+        String("done"), String("first"), won_attempt, String(""), String(""),
+        0, 0, now,
+    )
+    var won_second = record_effect_result(
+        db2, String("fx:race"), String("a"), String("0"), 1,
+        String("done"), String("second"), won_attempt, String(""), String(""),
+        0, 0, now,
+    )
+    t.check("completion race first wins", won_first and not won_second)
+    _ = conv_open(db, String("race1"), String("a@0"), String(), -1, now)
+    _ = conv_open(db2, String("race1"), String("a@0"), String(), -1, now)
+    var as1 = transcript_append(
+        db, String("race1"), 0, 0, String("user"), String(), String(),
+        String("same"), True, String(), String(), -1, now,
+    )
+    var as2 = transcript_append(
+        db2, String("race1"), 0, 0, String("user"), String(), String(),
+        String("same"), True, String(), String(), -1, now,
+    )
+    t.check("append race inserted+same", as1 == "inserted" and as2 == "same")
+    var as3 = transcript_append(
+        db2, String("race1"), 0, 0, String("user"), String(), String(),
+        String("diff"), True, String(), String(), -1, now,
+    )
+    t.check("append race diverged", as3 == "diverged")
+    # 4b: pool1 holds the receiver advisory lock; pool2's claim blocks
+    # (surfaces as lock_timeout), then the live-owner predicate refuses,
+    # then dead-owner takeover succeeds after lease expiry.
+    _ = record_inbox_if_new(
+        db, String("m-4b"), String("node-a"), String("<message/>"),
+        String("c-4b"), now, String("sender@x"), String("actor@x"),
+    )
+    var lease_params = List[DbValue]()
+    lease_params.append(DbValue(False, String(now + 60000)))
+    lease_params.append(DbValue(False, String(now)))
+    _ = db.query(
+        String(
+            "INSERT INTO mx_lease(instance, node, service, base_url, status, "
+            "lease_until_ms, epoch, updated_ms) VALUES ('instA', 'n', 's', "
+            "'u', 'live', $1, 1, $2) ON CONFLICT (instance) DO UPDATE "
+            "SET lease_until_ms = $1, epoch = 1, updated_ms = $2"
+        ),
+        lease_params^,
+        5000,
+    )
+    t.check(
+        "owner A claims inbox row",
+        claim_inbox_msg(
+            db, String("m-4b"), String("actor@x"), String("instA"), 1, now, False
+        ),
+    )
+    _ = db.query(String("BEGIN"), List[DbValue](), 5000)
+    _ = db.query(
+        String("SELECT pg_advisory_xact_lock(hashtext('actor@x'))"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db2.query(String("SET lock_timeout = '300ms'"), List[DbValue](), 5000)
+    var blocked = False
+    try:
+        _ = claim_inbox_msg(
+            db2, String("m-4b"), String("actor@x"), String("instB"), 1, now, False
+        )
+    except:
+        blocked = True
+    t.check("claim blocks on held advisory lock", blocked)
+    _ = db.query(String("COMMIT"), List[DbValue](), 5000)
+    _ = db2.query(String("SET lock_timeout = 0"), List[DbValue](), 5000)
+    t.check(
+        "live owner blocks takeover (4b)",
+        not claim_inbox_msg(
+            db2, String("m-4b"), String("actor@x"), String("instB"), 1, now, False
+        ),
+    )
+    var expire_params = List[DbValue]()
+    expire_params.append(DbValue(False, String(now - 1000)))
+    _ = db.query(
+        String("UPDATE mx_lease SET lease_until_ms = $1 WHERE instance = 'instA'"),
+        expire_params^,
+        5000,
+    )
+    t.check(
+        "dead owner takeover after expiry",
+        claim_inbox_msg(
+            db2, String("m-4b"), String("actor@x"), String("instB"), 1, now, False
+        ),
+    )
 
     # Pool reconnect: kill our own backend server-side. The dead slot
     # must redial (and drop its prepared statements) instead of

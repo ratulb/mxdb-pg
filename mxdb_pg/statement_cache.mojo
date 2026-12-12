@@ -37,7 +37,16 @@ struct StatementCache(Movable):
     def prepare(mut self, sql: String) raises -> PreparedPlan:
         for i in range(len(self.entries)):
             if self.entries[i].sql == sql:
+                var revive = self.entries[i].invalid
                 self.entries[i].invalid = False
+                if revive:
+                    # The server still holds this name (invalidation is
+                    # client-side only); close it before re-parsing or
+                    # PG raises 42P05 (prepared statement already exists).
+                    return PreparedPlan(
+                        self.entries[i].name,
+                        Optional[String](self.entries[i].name.copy()),
+                    )
                 return PreparedPlan(self.entries[i].name, Optional[String]())
         var name = String("pg_stmt_") + String(self.next_id)
         var close = Optional[String]()

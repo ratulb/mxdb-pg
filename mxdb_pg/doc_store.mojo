@@ -30,6 +30,23 @@ from mxpersist.doc_store import (
     TxnOp,
     TxnReq,
     TxnResult,
+    ConvOpenReq,
+    BlobPutReq,
+    AppendReq,
+    AppendResult,
+    RangeReq,
+    TranscriptRow,
+    TranscriptPage,
+    ChainHeadReq,
+    BlobGetReq,
+)
+from .durable import (
+    conv_open as d_conv_open,
+    blob_put as d_blob_put,
+    transcript_append as d_transcript_append,
+    transcript_read_range as d_transcript_read_range,
+    transcript_chain_head as d_transcript_chain_head,
+    transcript_blob_get as d_transcript_blob_get,
 )
 
 comptime DOC_MAX_BYTES = 1_048_576
@@ -158,6 +175,20 @@ def _number(text: String) raises -> Int:
     if parsed < 0:
         raise Error("mxdb-pg: document revision out of range")
     return parsed
+
+
+def _opt_text(result: DbResult, row: Int, col: Int) raises -> Optional[String]:
+    var value = _cell(result, row, col).copy()
+    if value.is_null:
+        return Optional[String]()
+    return Optional[String](value.text.copy())
+
+
+def _opt_int(result: DbResult, row: Int, col: Int) raises -> Optional[Int]:
+    var value = _opt_text(result, row, col)
+    if not value:
+        return Optional[Int]()
+    return Optional[Int](_number(value.value().copy()))
 
 
 def _raise_db(err: DbError) raises:
@@ -894,3 +925,91 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         except e:
             self._rollback(timeout_ms)
             raise e
+
+    # Transcript log + blobs (step 2): durable-table ops behind the
+    # DocStore contract. Declaration is enforced via _table (the named
+    # doc must exist in this namespace's schema); storage lives in the
+    # host durable tables (mx_transcript/mx_blobs/mx_conv).
+    def conv_open(mut self, req: ConvOpenReq, timeout_ms: Int) raises -> Bool:
+        _ = self._table(req.schema, req.doc)
+        try:
+            return d_conv_open(
+                self.db, req.conv.copy(), req.actor.copy(),
+                req.parent_conv.copy(), req.fork_seq, req.now_ms,
+            )
+        except e:
+            raise map_pg_error(String(e))
+
+    def blob_put(mut self, req: BlobPutReq, timeout_ms: Int) raises -> String:
+        _ = self._table(req.schema, req.doc)
+        try:
+            return d_blob_put(
+                self.db, req.hash.copy(), req.bytes_hex.copy(), req.now_ms
+            )
+        except e:
+            raise map_pg_error(String(e))
+
+    def transcript_append(
+        mut self, req: AppendReq, timeout_ms: Int
+    ) raises -> AppendResult:
+        _ = self._table(req.schema, req.doc)
+        try:
+            var status = d_transcript_append(
+                self.db, req.conv.copy(), req.seq, req.step, req.role.copy(),
+                req.tool_call_id.copy(), req.tool_name.copy(),
+                req.content_text.copy(), req.has_text, req.content_ref.copy(),
+                req.effect_id.copy(), req.attempt, req.now_ms,
+            )
+            return AppendResult(status)
+        except e:
+            raise map_pg_error(String(e))
+
+    def transcript_read_range(
+        mut self, req: RangeReq, timeout_ms: Int
+    ) raises -> TranscriptPage:
+        _ = self._table(req.schema, req.doc)
+        try:
+            var result = d_transcript_read_range(
+                self.db, req.conv.copy(), req.from_seq, req.to_seq
+            )
+            var rows = List[TranscriptRow]()
+            for r in range(len(result.rows)):
+                rows.append(
+                    TranscriptRow(
+                        _number(_text(result, r, 0)),
+                        _number(_text(result, r, 1)),
+                        _text(result, r, 2),
+                        _opt_text(result, r, 3),
+                        _opt_text(result, r, 4),
+                        _opt_text(result, r, 5),
+                        _opt_text(result, r, 6),
+                        _text(result, r, 7),
+                        _number(_text(result, r, 8)),
+                        _opt_text(result, r, 9),
+                        _opt_int(result, r, 10),
+                        _text(result, r, 11),
+                    )
+                )
+            return TranscriptPage(rows^)
+        except e:
+            raise map_pg_error(String(e))
+
+    def transcript_chain_head(
+        mut self, req: ChainHeadReq, timeout_ms: Int
+    ) raises -> String:
+        _ = self._table(req.schema, req.doc)
+        try:
+            return d_transcript_chain_head(
+                self.db, req.conv.copy(), req.seq
+            )
+        except e:
+            raise map_pg_error(String(e))
+
+    def transcript_blob_get(
+        mut self, req: BlobGetReq, timeout_ms: Int
+    ) raises -> String:
+        _ = self._table(req.schema, req.doc)
+        try:
+            return d_transcript_blob_get(self.db, req.hash.copy())
+        except e:
+            raise map_pg_error(String(e))

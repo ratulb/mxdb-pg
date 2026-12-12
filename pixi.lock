@@ -81,7 +81,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[ef68e13d] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[e19775af] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[f9aea039] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -141,7 +141,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[d920fcd0] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[ae67393f] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[66b5965a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_3.conda
@@ -195,7 +195,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[1f114309] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[5f97639e] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[0320c42a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
   dev:
     channels:
@@ -262,7 +262,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[ef68e13d] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[e19775af] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[f9aea039] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/91/ad/7f52f92cc65c23778daff7eec4ee2099236694a0a4723a5f180d0708b607/psycopg2_binary-2.9.13-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       linux-aarch64:
@@ -323,7 +323,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mblack-26.7.0-release.conda
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[d920fcd0] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[ae67393f] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[66b5965a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/3d/2a/1a472059b198942d99651656e2bc610575584478bfe68d297ecabbd4887f/psycopg2_binary-2.9.13-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
       osx-arm64:
@@ -378,7 +378,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[1f114309] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
-      - conda_source: mxpersist[5f97639e] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[0320c42a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       - pypi: https://files.pythonhosted.org/packages/0f/f4/e3a789de34c9ac25d20b25c2be583da16394a2ba0926da1c863653831f41/psycopg2_binary-2.9.13-cp314-cp314-macosx_11_0_arm64.whl
   fuzz:
@@ -445,7 +445,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[ef68e13d] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
       - conda_source: mozz[342db52f] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[e19775af] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[f9aea039] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[0a4a4696] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
@@ -506,7 +506,7 @@ environments:
       - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
       - conda_source: flare[d920fcd0] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
       - conda_source: mozz[5ce28010] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[ae67393f] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[66b5965a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_3.conda
@@ -561,7 +561,7 @@ environments:
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
       - conda_source: flare[1f114309] @ git+https://github.com/ehsanmok/flare?rev=bbabd5471a94bb2ae3287895b58828bafe9f6c1c#bbabd5471a94bb2ae3287895b58828bafe9f6c1c
       - conda_source: mozz[b3bf81b1] @ git+https://github.com/ehsanmok/mozz?tag=v0.2.2#82caf64a0036c0443f51b8a8ae523e1b0735d6ca
-      - conda_source: mxpersist[5f97639e] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
+      - conda_source: mxpersist[0320c42a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
       - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -930,6 +930,19 @@ packages:
   run_exports: {}
   size: 1058444
   timestamp: 1790303109576
+- conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_8.conda
+  sha256: 95d27d2942f5fc6e381bfd5e3113476aa67e92a79f74c482685fb423cc114618
+  md5: 0301913580532546d44d35f917044f76
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  - _openmp_mutex >=4.5
+  constrains:
+  - libgcc-ng ==16.2.0=*_8
+  - libgomp 16.2.0 he0feb66_8
+  license: GPL-3.0-only WITH GCC-exception-3.1
+  run_exports: {}
+  size: 1059928
+  timestamp: 1797026972308
 - conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-ng-16.2.0-h69a702a_7.conda
   sha256: 03b54d7008de080a17cc2174b0e4acd6d06e1c981b2eb19846f46d8f59966034
   md5: 2005515ac9340f816fb2ac7e83afe553
@@ -955,6 +968,17 @@ packages:
     - _openmp_mutex >=4.5
   size: 640566
   timestamp: 1790303046034
+- conda: https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_8.conda
+  sha256: 66aa3729152f1bad108959d3000dd2bdb21115cf0a126a74c8b063acc8af5edd
+  md5: 67bdb8e76d3bec81156cb2c710969894
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  license: GPL-3.0-only WITH GCC-exception-3.1
+  run_exports:
+    strong:
+    - _openmp_mutex >=4.5
+  size: 641820
+  timestamp: 1797026921317
 - conda: https://conda.anaconda.org/conda-forge/linux-64/libiconv-1.18-h0cb94f2_3.conda
   sha256: f943117edb9cd4d9c61cc972eee5a34291dc55ea7a6e9e38da104995841cbcb6
   md5: f92233bf33e24a25668bb2119e2c51f9
@@ -1339,6 +1363,21 @@ packages:
   run_exports: {}
   size: 216798
   timestamp: 1795495622077
+- conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
+  sha256: ccbf9d768e84148486f7145aafb4c2ded28c8ce507530b48df17a52a9167a9fb
+  md5: 2a6fecc9661378a6a5d79e8df9e2ed19
+  depends:
+  - ncurses
+  - __glibc >=2.17,<3.0.a0
+  - libgcc >=15
+  - ncurses >=6.6,<7.0a0
+  license: GPL-3.0-only
+  license_family: GPL
+  run_exports:
+    weak:
+    - readline >=8.3,<9.0a0
+  size: 376984
+  timestamp: 1796991182402
 - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-hd6e31c0_1.conda
   sha256: 01b3fe073a66e321970d09e04b388708f8cbdca5cdfbfcb7c9eeb470ad10383d
   md5: 69c01c781e7c8190bbdaf79e3848c5ca
@@ -1805,6 +1844,18 @@ packages:
   run_exports: {}
   size: 627793
   timestamp: 1790302345214
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_8.conda
+  sha256: 23180b598e71bbd7d6ed41e39255bc22678ad049e456853004339a88ff761dad
+  md5: fd22c1b79a33ffe4bc1d85749c4308c6
+  depends:
+  - _openmp_mutex >=4.5
+  constrains:
+  - libgcc-ng ==16.2.0=*_8
+  - libgomp 16.2.0 h8acb6b2_8
+  license: GPL-3.0-only WITH GCC-exception-3.1
+  run_exports: {}
+  size: 630402
+  timestamp: 1797026633294
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-ng-16.2.0-he9431aa_7.conda
   sha256: d7502682cfce6f51aabd40bba63cd6b46db3d3e4b67abdb00f54ae72332523db
   md5: 2fb8fda15618277477f6dfd0e3c0d4a9
@@ -1828,6 +1879,15 @@ packages:
     - _openmp_mutex >=4.5
   size: 617342
   timestamp: 1790302273072
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_8.conda
+  sha256: 061bd6bc2573b0fde5132382ebd4dc1a60b37f8124d4f73e96682187e38e05f7
+  md5: 44771b82051be03afb12b7a5988336fc
+  license: GPL-3.0-only WITH GCC-exception-3.1
+  run_exports:
+    strong:
+    - _openmp_mutex >=4.5
+  size: 618837
+  timestamp: 1797026573576
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libiconv-1.18-h1ea5142_3.conda
   sha256: d22c666eb887afd2119aac2110e23a0e817e9391bda99293421f7c46dab1564c
   md5: 951b54a36388613a99820b33b997f690
@@ -2202,6 +2262,20 @@ packages:
     - readline >=8.3,<9.0a0
   size: 364344
   timestamp: 1787033761576
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-hc79d7d1_2.conda
+  sha256: 0799c1e47d1a2a6e1815f555251eb39c4ca8f570ef2597bec7dd3b708f2eddeb
+  md5: 0b39a6e1abfd5fd7ec764ff16a1f6adc
+  depends:
+  - ncurses
+  - libgcc >=15
+  - ncurses >=6.6,<7.0a0
+  license: GPL-3.0-only
+  license_family: GPL
+  run_exports:
+    weak:
+    - readline >=8.3,<9.0a0
+  size: 401156
+  timestamp: 1796991179932
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/simdjson-4.6.11-h45ce4d5_0.conda
   sha256: 4d476046276b1c575f4c77acfe7f3fbec5b6ab558925f32f3a9feeb298c208ca
   md5: cebdce2b76e45bb3c183b3d5ca1939c8
@@ -3541,6 +3615,20 @@ packages:
     - readline >=8.3,<9.0a0
   size: 314395
   timestamp: 1787033878899
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-hf868849_2.conda
+  sha256: a27eb4b71e187e72b493fb9cae4276566bbaf5a3c243a01bf51019294c010e88
+  md5: 1f02f73042b64671d7181e32912c283d
+  depends:
+  - ncurses
+  - __osx >=11.0
+  - ncurses >=6.6,<7.0a0
+  license: GPL-3.0-only
+  license_family: GPL
+  run_exports:
+    weak:
+    - readline >=8.3,<9.0a0
+  size: 344074
+  timestamp: 1796991326119
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/sigtool-codesign-0.1.3-hb3d1bb1_2.conda
   sha256: be8e081a2ce10f8ff3e75825fd3ba9cefd1338a5da36b7f885479c98e7e1e4d7
   md5: ba6a80934a7436f08f0eefab40a2ba0d
@@ -4164,8 +4252,8 @@ packages:
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
   - conda: https://conda.modular.com/max/osx-arm64/mojo-1.2.0-release.conda
   - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
-- conda_source: mxpersist[5f97639e] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
-  version: 0.1.0
+- conda_source: mxpersist[0320c42a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
+  version: 0.2.0
   build: h60d57d3_0
   subdir: osx-arm64
   variants:
@@ -4192,7 +4280,7 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/python-3.14.11-h44ed58d_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-h8b90a29_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-hf868849_2.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
@@ -4213,14 +4301,14 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/python-3.14.11-h44ed58d_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-h8b90a29_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-hf868849_2.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
   - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
   - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-1.2.0-release.conda
   - conda_source: mxtree[618541c6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
-- conda_source: mxpersist[ae67393f] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
-  version: 0.1.0
+- conda_source: mxpersist[66b5965a] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
+  version: 0.2.0
   build: he8cfe8b_0
   subdir: linux-aarch64
   variants:
@@ -4238,8 +4326,8 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ld_impl_linux-aarch64-2.46.1-bootstrap_h5389653_3.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libexpat-2.11.0-h4154aff_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libffi-3.7.0-hdaad0be_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_7.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_7.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_8.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_8.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/liblzma-5.8.5-h5bc82ec_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libmpdec-4.0.0-he30d5cf_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libpython-3.14.11-h150030a_100_cp314.conda
@@ -4249,7 +4337,7 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ncurses-6.6-h2b6f883_1.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/openssl-3.6.5-he6ad1d5_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/python-3.14.11-hdb0ee52_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-ha7194a6_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-hc79d7d1_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/tk-8.6.13-noxft_hf03c496_4.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
   - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
@@ -4264,8 +4352,8 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ld_impl_linux-aarch64-2.46.1-bootstrap_h5389653_3.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libexpat-2.11.0-h4154aff_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libffi-3.7.0-hdaad0be_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_7.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_7.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_8.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_8.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/liblzma-5.8.5-h5bc82ec_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libmpdec-4.0.0-he30d5cf_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libpython-3.14.11-h150030a_100_cp314.conda
@@ -4275,7 +4363,7 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ncurses-6.6-h2b6f883_1.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/openssl-3.6.5-he6ad1d5_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/python-3.14.11-hdb0ee52_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-ha7194a6_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-hc79d7d1_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/tk-8.6.13-noxft_hf03c496_4.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
   - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
@@ -4284,8 +4372,8 @@ packages:
   - conda: https://conda.modular.com/max/linux-aarch64/mojo-compiler-1.2.0-release.conda
   - conda: https://conda.modular.com/max/noarch/mojo-python-1.2.0-release.conda
   - conda_source: mxtree[d99edcd6] @ git+https://github.com/ratulb/mxtree?rev=76ffdd15f02cf4e0edf57077e061a5f4e5082b3c#76ffdd15f02cf4e0edf57077e061a5f4e5082b3c
-- conda_source: mxpersist[e19775af] @ git+https://github.com/ratulb/mxpersist?rev=867ef12#867ef12946d2d00181230430b550b750553aef11
-  version: 0.1.0
+- conda_source: mxpersist[f9aea039] @ git+https://github.com/ratulb/mxpersist?rev=93be76c#93be76c01d5591aff1a4a58006f1419626a790ba
+  version: 0.2.0
   build: hb0f4dca_0
   subdir: linux-64
   variants:
@@ -4303,8 +4391,8 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-64/ld_impl_linux-64-2.46.1-bootstrap_ha15bf96_3.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libexpat-2.11.0-hd2095e1_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libffi-3.7.0-h81df57d_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_7.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_8.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_8.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libmpdec-4.0.0-hb03c661_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libpython-3.14.11-hd51c5da_100_cp314.conda
@@ -4314,7 +4402,7 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-64/ncurses-6.6-hdb14827_1.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.14.11-heae1dce_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-hd6e31c0_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h1df4ec4_4.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
   - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
@@ -4329,8 +4417,8 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-64/ld_impl_linux-64-2.46.1-bootstrap_ha15bf96_3.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libexpat-2.11.0-hd2095e1_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libffi-3.7.0-h81df57d_1.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_7.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_8.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_8.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libmpdec-4.0.0-hb03c661_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/libpython-3.14.11-hd51c5da_100_cp314.conda
@@ -4340,7 +4428,7 @@ packages:
   - conda: https://conda.anaconda.org/conda-forge/linux-64/ncurses-6.6-hdb14827_1.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.14.11-heae1dce_100_cp314.conda
-  - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-hd6e31c0_1.conda
+  - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h1df4ec4_4.conda
   - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
   - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda

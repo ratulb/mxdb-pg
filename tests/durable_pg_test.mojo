@@ -9,7 +9,9 @@ from mxdb_pg.durable import (
     claim_effect_retry,
     claim_expired_effects,
     claim_inbox_msg,
+    claim_outbox,
     complete_effect,
+    enqueue_outbox,
     conv_open,
     count_dead_letters,
     db_now_ms,
@@ -792,6 +794,46 @@ def main() raises:
             db2, String("m-4b"), String("actor@x"), String("instB"), 1, now, False
         ),
     )
+    # Outbox dead-owner predicate: a live owner's in_progress row is not
+    # reclaimable by another instance; after lease expiry it is.
+    var lease_params2 = List[DbValue]()
+    lease_params2.append(DbValue(False, String(now + 60000)))
+    lease_params2.append(DbValue(False, String(now)))
+    _ = db.query(
+        String(
+            "INSERT INTO mx_lease(instance, node, service, base_url, status, "
+            "lease_until_ms, epoch, updated_ms) VALUES ('instA', 'n', 's', "
+            "'u', 'live', $1, 1, $2) ON CONFLICT (instance) DO UPDATE "
+            "SET lease_until_ms = $1, epoch = 1, updated_ms = $2"
+        ),
+        lease_params2^,
+        5000,
+    )
+    _ = enqueue_outbox(
+        db, String("ob:1"), String("node-ob"), String("send"), String("peer"),
+        String("<m/>"), String("dedupe:ob1"), now,
+    )
+    var ob_a = claim_outbox(db, String("node-ob"), String("instA"), 1, now)
+    var ob_a_ok = ob_a.__bool__()
+    t.check("owner A claims outbox row", ob_a_ok)
+    if ob_a_ok:
+        var ob_row = ob_a.take()
+        t.check("outbox claim returns the row", len(ob_row) > 0 and ob_row[0] == String("ob:1"))
+    var ob_b = claim_outbox(db, String("node-ob"), String("instB"), 1, now)
+    t.check("live owner blocks outbox takeover", not ob_b.__bool__())
+    var expire_params2 = List[DbValue]()
+    expire_params2.append(DbValue(False, String(now - 1000)))
+    _ = db.query(
+        String("UPDATE mx_lease SET lease_until_ms = $1 WHERE instance = 'instA'"),
+        expire_params2^,
+        5000,
+    )
+    var ob_b2 = claim_outbox(db, String("node-ob"), String("instB"), 1, now)
+    var ob_b2_ok = ob_b2.__bool__()
+    t.check("dead owner outbox takeover after expiry", ob_b2_ok)
+    if ob_b2_ok:
+        var ob_row2 = ob_b2.take()
+        t.check("takeover returns the same row", len(ob_row2) > 0 and ob_row2[0] == String("ob:1"))
 
     # Pool reconnect: kill our own backend server-side. The dead slot
     # must redial (and drop its prepared statements) instead of

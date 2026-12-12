@@ -58,6 +58,8 @@ def durable_session_sql() -> List[String]:
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS receiver TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS seq BIGINT"))
     out.append(String("ALTER TABLE mx_outbox ADD COLUMN IF NOT EXISTS seq BIGINT"))
+    out.append(String("ALTER TABLE mx_outbox ADD COLUMN IF NOT EXISTS owner TEXT"))
+    out.append(String("ALTER TABLE mx_outbox ADD COLUMN IF NOT EXISTS owner_epoch BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS result TEXT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS updated_ms BIGINT"))
     out.append(String("ALTER TABLE mx_effects ADD COLUMN IF NOT EXISTS peer TEXT"))
@@ -451,8 +453,18 @@ def set_outbox_seq[
 
 
 def claim_outbox[D: DBStore & Movable & Deinitable](
-    mut store: D, node: String, now_ms: Int
+    mut store: D, node: String, owner: String, epoch: Int, now_ms: Int
 ) raises -> Optional[List[String]]:
+    """Claim the next due outbox row for `node`, stamping (owner, epoch).
+
+    'pending' rows are claimable by anyone. 'in_progress' rows are
+    reclaimable only when the recorded owner is NULL or dead (no live
+    mx_lease row matches its instance+epoch at now_ms) — the same
+    dead-owner rule claim_inbox_msg applies, so two live copies of a
+    host cannot double-claim the same row. A caller with no lease
+    identity (owner empty) stamps NULL and gets the legacy behavior.
+    """
+    var claim = _claim_params(owner.copy(), epoch.copy())
     var params = List[DbValue]()
     params.append(_txt(node))
     params.append(_num(now_ms))
@@ -461,8 +473,12 @@ def claim_outbox[D: DBStore & Movable & Deinitable](
         var result = store.query(
             String(
                 "SELECT id, op, target, body, attempts FROM mx_outbox "
-                "WHERE node = $1 AND status IN ('pending', 'in_progress') "
-                "AND next_attempt_ms <= $2 "
+                "WHERE node = $1 AND next_attempt_ms <= $2 AND ("
+                "status = 'pending' OR (status = 'in_progress' AND ("
+                "owner IS NULL OR NOT EXISTS (SELECT 1 FROM mx_lease l "
+                "WHERE l.instance = mx_outbox.owner "
+                "AND l.epoch = mx_outbox.owner_epoch "
+                "AND l.lease_until_ms >= $2)))) "
                 "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
             ),
             params,
@@ -475,9 +491,14 @@ def claim_outbox[D: DBStore & Movable & Deinitable](
         var update = List[DbValue]()
         update.append(_txt(String("in_progress")))
         update.append(_num(now_ms))
+        update.append(claim[0].copy())
+        update.append(claim[1].copy())
         update.append(_txt(claimed_id))
         _ = store.query(
-            String("UPDATE mx_outbox SET status = $1, updated_ms = $2 WHERE id = $3"),
+            String(
+                "UPDATE mx_outbox SET status = $1, updated_ms = $2, "
+                "owner = $3, owner_epoch = $4 WHERE id = $5"
+            ),
             update,
             MX_DB_TIMEOUT_MS,
         )

@@ -1,13 +1,12 @@
 from mxpersist.db_store import DBStore, DbResult, DbValue
-from mxpersist.doc_store import ResyncResult
+from mxpersist.doc_store import TRANSCRIPT_MARKER_TEXT, ResyncResult
 
 comptime MX_DURABLE_SCHEMA_VERSION = 1
 
-# Cursor-resync marker row text (P3). The probe identifies marker rows by
-# exact text + role 'system' + trigger_id; fixtures append this literal.
-comptime MX_TRANSCRIPT_MARKER_TEXT = (
-    "previous turn faulted; rows above were not committed"
-)
+# Cursor-resync marker row text (P3). Single source of truth lives in
+# mxpersist (TRANSCRIPT_MARKER_TEXT); the probe binds it as a parameter so
+# the SQL carries no literal. Fixtures append this literal.
+comptime MX_TRANSCRIPT_MARKER_TEXT = TRANSCRIPT_MARKER_TEXT
 comptime MX_DB_TIMEOUT_MS = 5000
 
 
@@ -2090,7 +2089,11 @@ def transcript_chain_head[D: DBStore & Movable & Deinitable](
 
 
 def transcript_resync_probe[D: DBStore & Movable & Deinitable](
-    mut store: D, conv_id: String, next_seq: Int, trigger_id: String
+    mut store: D,
+    conv_id: String,
+    next_seq: Int,
+    trigger_id: String,
+    marker_text: String,
 ) raises -> ResyncResult:
     """Cursor-resync probe (P3, derived from the reviewer's turnStartSmart;
     SQL flagged for reconciliation when his draft remainder arrives).
@@ -2104,13 +2107,12 @@ def transcript_resync_probe[D: DBStore & Movable & Deinitable](
     params.append(_txt(conv_id))
     params.append(_num(next_seq))
     params.append(_opt_txt(trigger_id))
+    params.append(_txt(marker_text))
     var sql = String(
         "SELECT "
         "(SELECT max(seq) FROM mx_transcript WHERE conv_id = $1::text) AS head_seq, "
         "(SELECT max(seq) FROM mx_transcript WHERE conv_id = $1::text "
-        " AND trigger_id = $3::text AND role = 'system' AND content_text = '"
-    ) + String(MX_TRANSCRIPT_MARKER_TEXT) + String(
-        "') AS marker_seq, "
+        " AND trigger_id = $3::text AND role = 'system' AND content_text = $4::text) AS marker_seq, "
         "EXISTS (SELECT 1 FROM mx_transcript WHERE conv_id = $1::text "
         "AND seq >= $2::int AND trigger_id IS DISTINCT FROM $3::text) "
         "AS foreign_ahead"

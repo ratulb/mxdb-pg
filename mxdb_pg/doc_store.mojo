@@ -1019,7 +1019,11 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         _ = self._table(req.schema, req.doc)
         try:
             return d_transcript_resync_probe(
-                self.db, req.conv.copy(), req.next_seq, req.trigger_id.copy()
+                self.db,
+                req.conv.copy(),
+                req.next_seq,
+                req.trigger_id.copy(),
+                req.marker_text.copy(),
             )
         except e:
             raise map_pg_error(String(e))

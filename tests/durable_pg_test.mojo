@@ -514,18 +514,20 @@ def main() raises:
         String("m-fault"),
     )
     t.check("resync strand inserted", st == "inserted")
-    var pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"))
+    var pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"), String(MX_TRANSCRIPT_MARKER_TEXT))
     t.check(
         "probe foreign strand",
         pr.head_seq == 0 and pr.marker_seq == -1 and pr.foreign_ahead,
     )
+    # Literal marker text on purpose: pins the fixture/workflow literal to the
+    # probe's bound constant (single source: mxpersist TRANSCRIPT_MARKER_TEXT).
     st = transcript_append(
         db, String("crs"), 1, 0, String("system"), String(), String(),
-        String(MX_TRANSCRIPT_MARKER_TEXT), True, String(), String(), -1, now,
-        String("m-next"),
+        String("previous turn faulted; rows above were not committed"), True,
+        String(), String(), -1, now, String("m-next"),
     )
     t.check("resync marker inserted", st == "inserted")
-    pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"))
+    pr = transcript_resync_probe(db, String("crs"), 0, String("m-next"), String(MX_TRANSCRIPT_MARKER_TEXT))
     t.check(
         "probe own marker found",
         pr.head_seq == 1 and pr.marker_seq == 1,
@@ -553,13 +555,13 @@ def main() raises:
         String("own"), True, String(), String(), -1, now, String("m-own"),
     )
     t.check("own-replay row inserted", st == "inserted")
-    pr = transcript_resync_probe(db, String("cr2"), 0, String("m-own"))
+    pr = transcript_resync_probe(db, String("cr2"), 0, String("m-own"), String(MX_TRANSCRIPT_MARKER_TEXT))
     t.check(
         "probe own rows not foreign",
         pr.head_seq == 0 and pr.marker_seq == -1 and not pr.foreign_ahead,
     )
     _ = conv_open(db, String("cr3"), String("actor@0"), String(), -1, now)
-    pr = transcript_resync_probe(db, String("cr3"), 0, String("m-next"))
+    pr = transcript_resync_probe(db, String("cr3"), 0, String("m-next"), String(MX_TRANSCRIPT_MARKER_TEXT))
     t.check(
         "probe empty conv",
         pr.head_seq == -1 and pr.marker_seq == -1 and not pr.foreign_ahead,

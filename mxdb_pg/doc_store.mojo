@@ -182,7 +182,14 @@ def _number(text: String) raises -> Int:
 
 
 def _opt_text(result: DbResult, row: Int, col: Int) raises -> Optional[String]:
-    var value = _cell(result, row, col).copy()
+    # Null-tolerant by contract: bounds-check like _cell, but a NULL
+    # cell is the empty Optional, not an error (_cell raises first,
+    # which made every nullable column unreadable via the trait).
+    if row < 0 or row >= len(result.rows):
+        raise Error("mxdb-pg: document row missing")
+    if col < 0 or col >= len(result.rows[row]):
+        raise Error("mxdb-pg: document column missing")
+    var value = result.rows[row][col].copy()
     if value.is_null:
         return Optional[String]()
     return Optional[String](value.text.copy())

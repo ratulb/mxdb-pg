@@ -8,6 +8,9 @@ comptime MX_DURABLE_SCHEMA_VERSION = 1
 # the SQL carries no literal. Fixtures append this literal.
 comptime MX_TRANSCRIPT_MARKER_TEXT = TRANSCRIPT_MARKER_TEXT
 comptime MX_DB_TIMEOUT_MS = 5000
+# Epoch-domain floor: epoch ms has exceeded 1e12 since 2001; 1e11 ms
+# of host uptime is ~3 years. Values below are pre-R4 monotonic stamps.
+comptime LEGACY_TS_FLOOR_MS = 100000000000
 
 
 def _txt(value: String) -> DbValue:
@@ -151,16 +154,6 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
-            "CREATE TABLE IF NOT EXISTS mx_effects ("
-            "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
-            "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
-            "peer TEXT, deadline_ms BIGINT, payload_hash TEXT, "
-            "attempt BIGINT NOT NULL DEFAULT 0, effect_class TEXT, "
-            "created_ms BIGINT NOT NULL, updated_ms BIGINT)"
-        )
-    )
-    out.append(
-        String(
             "CREATE TABLE IF NOT EXISTS mx_instances ("
             "key TEXT PRIMARY KEY, node TEXT NOT NULL, actor TEXT NOT NULL, "
             "snapshot TEXT NOT NULL, generation INTEGER NOT NULL, updated_ms BIGINT NOT NULL, "
@@ -172,6 +165,15 @@ def durable_ddl() -> List[String]:
             "CREATE TABLE IF NOT EXISTS mx_replies ("
             "corr TEXT PRIMARY KEY, status INTEGER NOT NULL, body TEXT NOT NULL, "
             "created_ms BIGINT NOT NULL)"
+        )
+    )
+    out.append(
+        String(
+            "CREATE TABLE IF NOT EXISTS mx_billing_daily ("
+            "day TEXT PRIMARY KEY, effects BIGINT NOT NULL DEFAULT 0, "
+            "attempts BIGINT NOT NULL DEFAULT 0, "
+            "tokens_in BIGINT NOT NULL DEFAULT 0, "
+            "tokens_out BIGINT NOT NULL DEFAULT 0)"
         )
     )
     out.append(
@@ -274,6 +276,39 @@ def durable_ddl() -> List[String]:
             "ON mx_transcript (conv_id, trigger_id)"
         )
     )
+    # Legacy-domain probes: each holds only pre-R4 rows (none in a
+    # healthy DB), so they are nearly empty and the per-boot probe in
+    # migrate_legacy_timestamps is O(1) on the large tables.
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_transcript_legacy_ts "
+            "ON mx_transcript(created_ms) WHERE created_ms < 100000000000"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_blobs_legacy_ts "
+            "ON mx_blobs(created_ms) WHERE created_ms < 100000000000"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_conv_legacy_ts "
+            "ON mx_conv(created_ms) WHERE created_ms < 100000000000"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_effects_legacy_created "
+            "ON mx_effects(created_ms) WHERE created_ms < 100000000000"
+        )
+    )
+    out.append(
+        String(
+            "CREATE INDEX IF NOT EXISTS mx_effects_legacy_updated "
+            "ON mx_effects(updated_ms) WHERE updated_ms < 100000000000"
+        )
+    )
     return out^
 
 
@@ -315,57 +350,78 @@ def check_durable_schema[D: DBStore & Movable & Deinitable](mut store: D) raises
         raise Error("mxdb-pg: unsupported durable schema version")
 
 
+def legacy_ts_columns() -> List[String]:
+    """Every persisted timestamp column (table.column) the legacy-domain
+    migration repairs. The pg-real coverage test asserts this list
+    against information_schema so a new *_ms column cannot be missed."""
+    var out = List[String]()
+    out.append(String("mx_outbox.next_attempt_ms"))
+    out.append(String("mx_outbox.created_ms"))
+    out.append(String("mx_outbox.updated_ms"))
+    out.append(String("mx_inbox.received_ms"))
+    out.append(String("mx_inbox.updated_ms"))
+    out.append(String("mx_inbox.claimed_ms"))
+    out.append(String("mx_inbox_water.updated_ms"))
+    out.append(String("mx_pair_seq.updated_ms"))
+    out.append(String("mx_effects.deadline_ms"))
+    out.append(String("mx_effects.created_ms"))
+    out.append(String("mx_effects.updated_ms"))
+    out.append(String("mx_instances.updated_ms"))
+    out.append(String("mx_replies.created_ms"))
+    out.append(String("mx_idem_keys.created_ms"))
+    out.append(String("mx_dead_letters.failed_ms"))
+    out.append(String("mx_restart_counts.updated_ms"))
+    out.append(String("mx_effect_attempts.started_ms"))
+    out.append(String("mx_effect_attempts.ended_ms"))
+    out.append(String("mx_lease.lease_until_ms"))
+    out.append(String("mx_lease.updated_ms"))
+    out.append(String("mx_blobs.created_ms"))
+    out.append(String("mx_conv.created_ms"))
+    out.append(String("mx_transcript.created_ms"))
+    return out^
+
+
 def migrate_legacy_timestamps[D: DBStore & Movable & Deinitable](
     mut store: D,
 ) raises:
-    """One-time repair of pre-R4 rows whose persisted *_ms values came
-    from the host monotonic clock (uptime ms, ~1e7-1e8) instead of the
-    DB epoch clock (~1e12). Without this, the first epoch-domain
-    prune cutoff (now - W) classifies every legacy row as ancient
-    and deletes the whole idempotency window at once. Legacy rows
-    are stamped fresh (DB now) and then age out normally; outbox
-    next_attempt_ms becomes due immediately, unfreezing retries
-    whose monotonic deadlines never arrived. Guard: epoch ms has
-    exceeded 1e12 since 2001 and 1e11 ms of uptime is ~3 years, so
-    `< 100000000000` separates the domains exactly. Idempotent: the
-    WHERE guard matches nothing after one run, and the mx_meta flag
-    skips the scans on later boots. Run at boot before recovery and
-    before the first prune."""
-    var flag = store.query(
-        String("SELECT value FROM mx_meta WHERE key = $1"),
-        _params1(String("legacy_ts_migrated_v1")),
-        MX_DB_TIMEOUT_MS,
-    )
-    if len(flag.rows) > 0:
-        return
-    var repairs = List[String]()
-    repairs.append(String("mx_outbox.next_attempt_ms"))
-    repairs.append(String("mx_outbox.created_ms"))
-    repairs.append(String("mx_outbox.updated_ms"))
-    repairs.append(String("mx_inbox.received_ms"))
-    repairs.append(String("mx_inbox.updated_ms"))
-    repairs.append(String("mx_inbox.claimed_ms"))
-    repairs.append(String("mx_inbox_water.updated_ms"))
-    repairs.append(String("mx_pair_seq.updated_ms"))
-    repairs.append(String("mx_effects.deadline_ms"))
-    repairs.append(String("mx_effects.created_ms"))
-    repairs.append(String("mx_effects.updated_ms"))
-    repairs.append(String("mx_instances.updated_ms"))
-    repairs.append(String("mx_replies.created_ms"))
-    repairs.append(String("mx_idem_keys.created_ms"))
-    repairs.append(String("mx_dead_letters.failed_ms"))
-    repairs.append(String("mx_restart_counts.updated_ms"))
-    repairs.append(String("mx_effect_attempts.started_ms"))
-    repairs.append(String("mx_effect_attempts.ended_ms"))
-    repairs.append(String("mx_lease.lease_until_ms"))
-    repairs.append(String("mx_lease.updated_ms"))
-    repairs.append(String("mx_blobs.created_ms"))
-    repairs.append(String("mx_conv.created_ms"))
-    repairs.append(String("mx_transcript.created_ms"))
-    for target in repairs:
+    """Repair pre-R4 rows whose persisted *_ms values came from the host
+    monotonic clock (uptime ms, ~1e7-1e8) instead of the DB epoch clock
+    (~1e12). Without this, an epoch-domain prune cutoff (now - W)
+    classifies every legacy row as ancient and deletes the whole
+    idempotency window at once. Legacy rows are stamped fresh (DB now)
+    and age out normally; outbox next_attempt_ms becomes due
+    immediately, unfreezing retries whose monotonic deadlines never
+    arrived.
+
+    Runs on EVERY boot (no flag): a pre-fix host can write legacy rows
+    after an earlier migration ran - rolling deploy, forgotten old
+    process - and a flag would hide them from the next host. The
+    `< LEGACY_TS_FLOOR_MS` probe is O(1) per column thanks to the
+    partial legacy indexes on the large tables, and matches nothing in
+    a healthy database. Prune also refuses to delete legacy-domain
+    rows (age deletes carry the same floor), so even an un-migrated row
+    survives until a boot repairs it. Not rolling-deploy compatible:
+    drain old hosts first.
+
+    Must run at boot before recovery and before the first prune."""
+    var columns = legacy_ts_columns()
+    for target in columns:
         var dot = target.find(String("."))
         var table = String(target[byte=0:dot])
         var column = String(target[byte=dot + 1 :])
+        var probe = store.query(
+            String("SELECT 1 FROM ")
+            + table
+            + String(" WHERE ")
+            + column
+            + String(" < ")
+            + String(LEGACY_TS_FLOOR_MS)
+            + String(" LIMIT 1"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(probe.rows) == 0:
+            continue
         _ = store.query(
             String("UPDATE ")
             + table
@@ -376,18 +432,11 @@ def migrate_legacy_timestamps[D: DBStore & Movable & Deinitable](
                 " WHERE "
             )
             + column
-            + String(" < 100000000000"),
+            + String(" < ")
+            + String(LEGACY_TS_FLOOR_MS),
             List[DbValue](),
             MX_DB_TIMEOUT_MS,
         )
-    _ = store.query(
-        String(
-            "INSERT INTO mx_meta(key, value) VALUES "
-            "('legacy_ts_migrated_v1', '1') ON CONFLICT(key) DO NOTHING"
-        ),
-        List[DbValue](),
-        MX_DB_TIMEOUT_MS,
-    )
 
 
 def reserve_durable_id[D: DBStore & Movable & Deinitable](mut store: D, node: String) raises -> String:
@@ -1363,7 +1412,8 @@ def prune_replies[D: DBStore & Movable & Deinitable](
         String(
             "DELETE FROM mx_replies WHERE corr IN ("
             "SELECT corr FROM mx_replies WHERE created_ms < $1 "
-            "ORDER BY created_ms LIMIT $2) RETURNING corr"
+            "AND created_ms >= " + String(LEGACY_TS_FLOOR_MS)
+            + " ORDER BY created_ms LIMIT $2) RETURNING corr"
         ),
         params,
         MX_DB_TIMEOUT_MS,
@@ -1388,13 +1438,125 @@ def prune_resolved_effects[D: DBStore & Movable & Deinitable](
             "SELECT effect_id FROM mx_effects "
             "WHERE status IN ('done', 'expired', 'fault') "
             "AND COALESCE(updated_ms, created_ms) < $1 "
-            "ORDER BY COALESCE(updated_ms, created_ms) LIMIT $2) "
+            "AND COALESCE(updated_ms, created_ms) >= "
+            + String(LEGACY_TS_FLOOR_MS)
+            + " ORDER BY COALESCE(updated_ms, created_ms) LIMIT $2) "
             "RETURNING effect_id"
         ),
         params,
         MX_DB_TIMEOUT_MS,
     )
     return len(result.rows)
+
+
+def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Roll resolved effects into mx_billing_daily and delete them with
+    their attempts in ONE transaction (a crash cannot double-count).
+
+    Bucketed by the day the effect RESOLVED (completion time, UTC), not
+    the prune day. Intents are kept (fail closed); legacy-domain rows are
+    never deleted (same floor as prune_resolved_effects). One pruner at a
+    time via a session advisory lock; returns the number of effects
+    removed (0 when another pruner holds the lock or nothing is due)."""
+    var lock = store.query(
+        String("SELECT pg_try_advisory_lock(8417321)"),
+        List[DbValue](),
+        MX_DB_TIMEOUT_MS,
+    )
+    if _value(lock, 0, 0) != String("t"):
+        return 0
+    var removed = 0
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var params = List[DbValue]()
+        params.append(_num(older_than_ms))
+        params.append(_num(limit))
+        _ = store.query(
+            String(
+                "CREATE TEMP TABLE mx_prune_batch ON COMMIT DROP AS "
+                "SELECT effect_id, COALESCE(updated_ms, created_ms) "
+                "AS resolved_ms FROM mx_effects "
+                "WHERE status IN ('done', 'expired', 'fault') "
+                "AND COALESCE(updated_ms, created_ms) < $1 "
+                "AND COALESCE(updated_ms, created_ms) >= "
+                + String(LEGACY_TS_FLOOR_MS)
+                + " ORDER BY 2 LIMIT $2"
+            ),
+            params,
+            MX_DB_TIMEOUT_MS,
+        )
+        var counted = store.query(
+            String("SELECT count(*) FROM mx_prune_batch"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        if _number(_value(counted, 0, 0)) == 0:
+            _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        else:
+            _ = store.query(
+                String(
+                    "INSERT INTO mx_billing_daily(day, effects, attempts, "
+                    "tokens_in, tokens_out) "
+                    "SELECT to_char(to_timestamp(b.resolved_ms / 1000) "
+                    "AT TIME ZONE 'UTC', 'YYYY-MM-DD'), "
+                    "count(*), COALESCE(sum(a.cnt), 0), "
+                    "COALESCE(sum(a.tin), 0), COALESCE(sum(a.tout), 0) "
+                    "FROM mx_prune_batch b "
+                    "LEFT JOIN (SELECT effect_id, count(*) AS cnt, "
+                    "sum(tokens_in) AS tin, sum(tokens_out) AS tout "
+                    "FROM mx_effect_attempts GROUP BY effect_id) a "
+                    "ON a.effect_id = b.effect_id "
+                    "GROUP BY 1 "
+                    "ON CONFLICT (day) DO UPDATE SET "
+                    "effects = mx_billing_daily.effects + EXCLUDED.effects, "
+                    "attempts = mx_billing_daily.attempts + EXCLUDED.attempts, "
+                    "tokens_in = mx_billing_daily.tokens_in + EXCLUDED.tokens_in, "
+                    "tokens_out = mx_billing_daily.tokens_out + EXCLUDED.tokens_out"
+                ),
+                List[DbValue](),
+                MX_DB_TIMEOUT_MS,
+            )
+            _ = store.query(
+                String(
+                    "DELETE FROM mx_effect_attempts WHERE effect_id IN "
+                    "(SELECT effect_id FROM mx_prune_batch)"
+                ),
+                List[DbValue](),
+                MX_DB_TIMEOUT_MS,
+            )
+            var del_effects = store.query(
+                String(
+                    "DELETE FROM mx_effects WHERE effect_id IN "
+                    "(SELECT effect_id FROM mx_prune_batch) "
+                    "RETURNING effect_id"
+                ),
+                List[DbValue](),
+                MX_DB_TIMEOUT_MS,
+            )
+            removed = len(del_effects.rows)
+            _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    except e:
+        try:
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        except:
+            pass
+        try:
+            _ = store.query(
+                String("SELECT pg_advisory_unlock(8417321)"),
+                List[DbValue](),
+                MX_DB_TIMEOUT_MS,
+            )
+        except:
+            pass
+        raise e
+    _ = store.query(
+        String("SELECT pg_advisory_unlock(8417321)"),
+        List[DbValue](),
+        MX_DB_TIMEOUT_MS,
+    )
+    return removed
 
 
 def prune_txn_in_schema[D: DBStore & Movable & Deinitable](

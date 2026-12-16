@@ -24,6 +24,7 @@ from mxdb_pg.durable import (
     plant_effect_intent,
     prune_replies,
     prune_resolved_effects,
+    rollup_and_prune_effects,
     prune_txn_in_schema,
     record_dead_letter,
     record_effect,
@@ -270,13 +271,32 @@ def main() raises:
     _ = db.query(
         String(
             "INSERT INTO mx_replies(corr, status, body, created_ms) VALUES "
-            "('old', 202, '', 100), ('young', 202, '', 5000)"
+            "('old', 202, '', 1000000001000), "
+            "('young', 202, '', 1000000005000), "
+            "('legacy', 202, '', 40557145)"
         ),
         List[DbValue](),
         5000,
     )
-    t.check("replies pruned by age", prune_replies(db, 1000, 10) == 1)
-    t.check("young reply kept", prune_replies(db, 1000, 10) == 0)
+    t.check(
+        "replies pruned by age", prune_replies(db, 1000000002000, 10) == 1
+    )
+    t.check(
+        "young reply kept", prune_replies(db, 1000000002000, 10) == 0
+    )
+    var legacy_left = db.query(
+        String("SELECT count(*) FROM mx_replies WHERE corr='legacy'"),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "legacy-domain reply never pruned", legacy_left.rows[0][0].text == "1"
+    )
+    _ = db.query(
+        String("DELETE FROM mx_replies WHERE corr='legacy'"),
+        List[DbValue](),
+        5000,
+    )
 
     _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
     _ = db.query(
@@ -284,13 +304,16 @@ def main() raises:
             "INSERT INTO mx_effects(effect_id, actor, scope, generation, status, "
             "created_ms, updated_ms) VALUES "
             "('keep:intent', 'r', '0', 1, 'intent', 1, 1), "
-            "('old:done', 'r', '0', 1, 'done', 1, 1), "
-            "('young:done', 'r', '0', 1, 'done', 5000, 5000)"
+            "('old:done', 'r', '0', 1, 'done', 1000000001000, 1000000001000), "
+            "('young:done', 'r', '0', 1, 'done', 1000000005000, 1000000005000)"
         ),
         List[DbValue](),
         5000,
     )
-    t.check("resolved effects pruned by age", prune_resolved_effects(db, 1000, 10) == 1)
+    t.check(
+        "resolved effects pruned by age",
+        prune_resolved_effects(db, 1000000002000, 10) == 1,
+    )
     var left = load_effect_rows_for_actor(db, String("r"))
     t.check("intent effect kept", len(left) == 2)
     t.check("young resolved effect kept", left[1][0] == "young:done")
@@ -335,6 +358,76 @@ def main() raises:
     _ = db.query(
         String("DROP SCHEMA retention_audit_test CASCADE"), List[DbValue](), 5000
     )
+
+    # Billing rollup: one transaction, resolve-day bucket, attempts go with
+    # their effects, and the totals conserve.
+    _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_effect_attempts"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_billing_daily"), List[DbValue](), 5000)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effects(effect_id, actor, scope, generation, "
+            "status, created_ms, updated_ms) VALUES "
+            "('r1', 'r', '0', 1, 'done', 1000000001000, 1000000001000), "
+            "('r2', 'r', '0', 1, 'done', 1000000001000, 1000086401000), "
+            "('keep', 'r', '0', 1, 'intent', 1000000001000, 1000000001000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effect_attempts(effect_id, attempt, started_ms, "
+            "outcome, tokens_in, tokens_out) VALUES "
+            "('r1', 1, 1000000001000, 'lost', 3, 5), "
+            "('r1', 2, 1000000001000, 'won', 7, 11), "
+            "('r2', 1, 1000000001000, 'won', 13, 17)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "rollup prunes resolved effects",
+        rollup_and_prune_effects(db, 1000090000000, 10) == 2,
+    )
+    var lock_free = db.query(
+        String("SELECT pg_try_advisory_lock(8417321)"),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "rollup releases the pruner lock", lock_free.rows[0][0].text == "t"
+    )
+    _ = db.query(
+        String("SELECT pg_advisory_unlock(8417321)"), List[DbValue](), 5000
+    )
+    var billing = db.query(
+        String(
+            "SELECT day, effects, attempts, tokens_in, tokens_out "
+            "FROM mx_billing_daily ORDER BY day"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check("rollup one day bucket", len(billing.rows) == 2)
+    t.check("rollup conserves attempts", billing.rows[0][2].text == "2")
+    t.check("rollup conserves tokens in", billing.rows[0][3].text == "10")
+    t.check("rollup conserves tokens out", billing.rows[0][4].text == "16")
+    t.check("rollup bucketed by resolve day", billing.rows[1][1].text == "1")
+    var attempts_left = db.query(
+        String("SELECT count(*) FROM mx_effect_attempts"),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "attempts deleted with their effects", attempts_left.rows[0][0].text == "0"
+    )
+    var effects_left = db.query(
+        String("SELECT effect_id FROM mx_effects"), List[DbValue](), 5000
+    )
+    t.check("intent effect kept by rollup", effects_left.rows[0][0].text == "keep")
+    _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_billing_daily"), List[DbValue](), 5000)
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.

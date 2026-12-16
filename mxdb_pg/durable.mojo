@@ -145,6 +145,12 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
+            "CREATE INDEX IF NOT EXISTS mx_inbox_buffered_idx "
+            "ON mx_inbox(sender, receiver) WHERE status = 'buffered'"
+        )
+    )
+    out.append(
+        String(
             "CREATE TABLE IF NOT EXISTS mx_effects ("
             "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
             "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
@@ -307,6 +313,81 @@ def check_durable_schema[D: DBStore & Movable & Deinitable](mut store: D) raises
         raise Error("mxdb-pg: durable schema not initialized")
     if _value(result, 0, 0) != String(MX_DURABLE_SCHEMA_VERSION):
         raise Error("mxdb-pg: unsupported durable schema version")
+
+
+def migrate_legacy_timestamps[D: DBStore & Movable & Deinitable](
+    mut store: D,
+) raises:
+    """One-time repair of pre-R4 rows whose persisted *_ms values came
+    from the host monotonic clock (uptime ms, ~1e7-1e8) instead of the
+    DB epoch clock (~1e12). Without this, the first epoch-domain
+    prune cutoff (now - W) classifies every legacy row as ancient
+    and deletes the whole idempotency window at once. Legacy rows
+    are stamped fresh (DB now) and then age out normally; outbox
+    next_attempt_ms becomes due immediately, unfreezing retries
+    whose monotonic deadlines never arrived. Guard: epoch ms has
+    exceeded 1e12 since 2001 and 1e11 ms of uptime is ~3 years, so
+    `< 100000000000` separates the domains exactly. Idempotent: the
+    WHERE guard matches nothing after one run, and the mx_meta flag
+    skips the scans on later boots. Run at boot before recovery and
+    before the first prune."""
+    var flag = store.query(
+        String("SELECT value FROM mx_meta WHERE key = $1"),
+        _params1(String("legacy_ts_migrated_v1")),
+        MX_DB_TIMEOUT_MS,
+    )
+    if len(flag.rows) > 0:
+        return
+    var repairs = List[String]()
+    repairs.append(String("mx_outbox.next_attempt_ms"))
+    repairs.append(String("mx_outbox.created_ms"))
+    repairs.append(String("mx_outbox.updated_ms"))
+    repairs.append(String("mx_inbox.received_ms"))
+    repairs.append(String("mx_inbox.updated_ms"))
+    repairs.append(String("mx_inbox.claimed_ms"))
+    repairs.append(String("mx_inbox_water.updated_ms"))
+    repairs.append(String("mx_pair_seq.updated_ms"))
+    repairs.append(String("mx_effects.deadline_ms"))
+    repairs.append(String("mx_effects.created_ms"))
+    repairs.append(String("mx_effects.updated_ms"))
+    repairs.append(String("mx_instances.updated_ms"))
+    repairs.append(String("mx_replies.created_ms"))
+    repairs.append(String("mx_idem_keys.created_ms"))
+    repairs.append(String("mx_dead_letters.failed_ms"))
+    repairs.append(String("mx_restart_counts.updated_ms"))
+    repairs.append(String("mx_effect_attempts.started_ms"))
+    repairs.append(String("mx_effect_attempts.ended_ms"))
+    repairs.append(String("mx_lease.lease_until_ms"))
+    repairs.append(String("mx_lease.updated_ms"))
+    repairs.append(String("mx_blobs.created_ms"))
+    repairs.append(String("mx_conv.created_ms"))
+    repairs.append(String("mx_transcript.created_ms"))
+    for target in repairs:
+        var dot = target.find(String("."))
+        var table = String(target[byte=0:dot])
+        var column = String(target[byte=dot + 1 :])
+        _ = store.query(
+            String("UPDATE ")
+            + table
+            + String(" SET ")
+            + column
+            + String(
+                " = (extract(epoch from clock_timestamp()) * 1000)::bigint"
+                " WHERE "
+            )
+            + column
+            + String(" < 100000000000"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+    _ = store.query(
+        String(
+            "INSERT INTO mx_meta(key, value) VALUES "
+            "('legacy_ts_migrated_v1', '1') ON CONFLICT(key) DO NOTHING"
+        ),
+        List[DbValue](),
+        MX_DB_TIMEOUT_MS,
+    )
 
 
 def reserve_durable_id[D: DBStore & Movable & Deinitable](mut store: D, node: String) raises -> String:

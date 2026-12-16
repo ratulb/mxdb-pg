@@ -154,6 +154,16 @@ def durable_ddl() -> List[String]:
     )
     out.append(
         String(
+            "CREATE TABLE IF NOT EXISTS mx_effects ("
+            "effect_id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, "
+            "generation INTEGER NOT NULL, status TEXT NOT NULL, result TEXT, "
+            "peer TEXT, deadline_ms BIGINT, payload_hash TEXT, "
+            "attempt BIGINT NOT NULL DEFAULT 0, effect_class TEXT, "
+            "created_ms BIGINT NOT NULL, updated_ms BIGINT)"
+        )
+    )
+    out.append(
+        String(
             "CREATE TABLE IF NOT EXISTS mx_instances ("
             "key TEXT PRIMARY KEY, node TEXT NOT NULL, actor TEXT NOT NULL, "
             "snapshot TEXT NOT NULL, generation INTEGER NOT NULL, updated_ms BIGINT NOT NULL, "

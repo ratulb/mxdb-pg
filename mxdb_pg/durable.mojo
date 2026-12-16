@@ -146,10 +146,12 @@ def durable_ddl() -> List[String]:
             "ON mx_inbox(peer_node, sender, receiver, seq)"
         )
     )
+    out.append(String("DROP INDEX IF EXISTS mx_inbox_buffered_idx"))
     out.append(
         String(
-            "CREATE INDEX IF NOT EXISTS mx_inbox_buffered_idx "
-            "ON mx_inbox(sender, receiver) WHERE status = 'buffered'"
+            "CREATE INDEX IF NOT EXISTS mx_inbox_open_idx "
+            "ON mx_inbox(sender, receiver) "
+            "WHERE status IN ('buffered', 'processing')"
         )
     )
     out.append(
@@ -1047,7 +1049,8 @@ def load_inbox_by_seq[D: DBStore & Movable & Deinitable](
     params.append(_num(seq))
     var result = store.query(
         String(
-            "SELECT msg_id, body, corr, status FROM mx_inbox "
+            "SELECT msg_id, body, corr, status, owner, owner_epoch "
+            "FROM mx_inbox "
             "WHERE peer_node = $1 AND sender = $2 AND receiver = $3 AND seq = $4 "
             "ORDER BY msg_id LIMIT 1"
         ),
@@ -1468,18 +1471,20 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
     Bucketed by the day the effect RESOLVED (completion time, UTC), not
     the prune day. Intents are kept (fail closed); legacy-domain rows are
     never deleted (same floor as prune_resolved_effects). One pruner at a
-    time via a session advisory lock; returns the number of effects
-    removed (0 when another pruner holds the lock or nothing is due)."""
-    var lock = store.query(
-        String("SELECT pg_try_advisory_lock(8417321)"),
-        List[DbValue](),
-        MX_DB_TIMEOUT_MS,
-    )
-    if _value(lock, 0, 0) != String("t"):
-        return 0
-    var removed = 0
+    time via a TRANSACTION-scoped advisory lock (released by COMMIT or
+    ROLLBACK - no session lock state can leak across transactions or
+    survive a failed unlock); returns the number of effects removed (0
+    when another pruner holds the lock or nothing is due)."""
     _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
     try:
+        var lock = store.query(
+            String("SELECT pg_try_advisory_xact_lock(8417321)"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        if _value(lock, 0, 0) != String("t"):
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+            return 0
         var params = List[DbValue]()
         params.append(_num(older_than_ms))
         params.append(_num(limit))
@@ -1503,70 +1508,57 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
             MX_DB_TIMEOUT_MS,
         )
         if _number(_value(counted, 0, 0)) == 0:
-            _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
-        else:
-            _ = store.query(
-                String(
-                    "INSERT INTO mx_billing_daily(day, effects, attempts, "
-                    "tokens_in, tokens_out) "
-                    "SELECT to_char(to_timestamp(b.resolved_ms / 1000) "
-                    "AT TIME ZONE 'UTC', 'YYYY-MM-DD'), "
-                    "count(*), COALESCE(sum(a.cnt), 0), "
-                    "COALESCE(sum(a.tin), 0), COALESCE(sum(a.tout), 0) "
-                    "FROM mx_prune_batch b "
-                    "LEFT JOIN (SELECT effect_id, count(*) AS cnt, "
-                    "sum(tokens_in) AS tin, sum(tokens_out) AS tout "
-                    "FROM mx_effect_attempts GROUP BY effect_id) a "
-                    "ON a.effect_id = b.effect_id "
-                    "GROUP BY 1 "
-                    "ON CONFLICT (day) DO UPDATE SET "
-                    "effects = mx_billing_daily.effects + EXCLUDED.effects, "
-                    "attempts = mx_billing_daily.attempts + EXCLUDED.attempts, "
-                    "tokens_in = mx_billing_daily.tokens_in + EXCLUDED.tokens_in, "
-                    "tokens_out = mx_billing_daily.tokens_out + EXCLUDED.tokens_out"
-                ),
-                List[DbValue](),
-                MX_DB_TIMEOUT_MS,
-            )
-            _ = store.query(
-                String(
-                    "DELETE FROM mx_effect_attempts WHERE effect_id IN "
-                    "(SELECT effect_id FROM mx_prune_batch)"
-                ),
-                List[DbValue](),
-                MX_DB_TIMEOUT_MS,
-            )
-            var del_effects = store.query(
-                String(
-                    "DELETE FROM mx_effects WHERE effect_id IN "
-                    "(SELECT effect_id FROM mx_prune_batch) "
-                    "RETURNING effect_id"
-                ),
-                List[DbValue](),
-                MX_DB_TIMEOUT_MS,
-            )
-            removed = len(del_effects.rows)
-            _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+            _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
+            return 0
+        _ = store.query(
+            String(
+                "INSERT INTO mx_billing_daily(day, effects, attempts, "
+                "tokens_in, tokens_out) "
+                "SELECT to_char(to_timestamp(b.resolved_ms / 1000) "
+                "AT TIME ZONE 'UTC', 'YYYY-MM-DD'), "
+                "count(*), COALESCE(sum(a.cnt), 0), "
+                "COALESCE(sum(a.tin), 0), COALESCE(sum(a.tout), 0) "
+                "FROM mx_prune_batch b "
+                "LEFT JOIN (SELECT effect_id, count(*) AS cnt, "
+                "sum(tokens_in) AS tin, sum(tokens_out) AS tout "
+                "FROM mx_effect_attempts GROUP BY effect_id) a "
+                "ON a.effect_id = b.effect_id "
+                "GROUP BY 1 "
+                "ON CONFLICT (day) DO UPDATE SET "
+                "effects = mx_billing_daily.effects + EXCLUDED.effects, "
+                "attempts = mx_billing_daily.attempts + EXCLUDED.attempts, "
+                "tokens_in = mx_billing_daily.tokens_in + EXCLUDED.tokens_in, "
+                "tokens_out = mx_billing_daily.tokens_out + EXCLUDED.tokens_out"
+            ),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(
+            String(
+                "DELETE FROM mx_effect_attempts WHERE effect_id IN "
+                "(SELECT effect_id FROM mx_prune_batch)"
+            ),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        var del_effects = store.query(
+            String(
+                "DELETE FROM mx_effects WHERE effect_id IN "
+                "(SELECT effect_id FROM mx_prune_batch) "
+                "RETURNING effect_id"
+            ),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        var removed = len(del_effects.rows)
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return removed
     except e:
         try:
             _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
         except:
             pass
-        try:
-            _ = store.query(
-                String("SELECT pg_advisory_unlock(8417321)"),
-                List[DbValue](),
-                MX_DB_TIMEOUT_MS,
-            )
-        except:
-            pass
         raise e
-    _ = store.query(
-        String("SELECT pg_advisory_unlock(8417321)"),
-        List[DbValue](),
-        MX_DB_TIMEOUT_MS,
-    )
-    return removed
 
 
 def prune_txn_in_schema[D: DBStore & Movable & Deinitable](

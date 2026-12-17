@@ -1462,6 +1462,124 @@ def prune_resolved_effects[D: DBStore & Movable & Deinitable](
     return len(result.rows)
 
 
+def _prune_age_batch[D: DBStore & Movable & Deinitable](
+    mut store: D, table: String, id_col: String, ts_col: String,
+    where_extra: String, older_than_ms: Int, limit: Int,
+) raises -> Int:
+    """One age-delete batch under the single-pruner advisory lock.
+
+    Reviewer retention rules, all in one place: the `>= 1e11` legacy
+    floor (never delete uptime-domain rows), oldest first, `FOR UPDATE
+    SKIP LOCKED` so a concurrent writer never blocks the pruner, and
+    the transaction-scoped advisory lock (8417321, shared with the
+    effects rollup) so only one pruner runs at a time. Returns rows
+    deleted (0 when another pruner holds the lock)."""
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var lock = store.query(
+            String("SELECT pg_try_advisory_xact_lock(8417321)"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        if _value(lock, 0, 0) != String("t"):
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+            return 0
+        var params = List[DbValue]()
+        params.append(_num(older_than_ms))
+        params.append(_num(limit))
+        var sql = (
+            String("DELETE FROM ")
+            + table
+            + String(" WHERE ")
+            + id_col
+            + String(" IN (SELECT ")
+            + id_col
+            + String(" FROM ")
+            + table
+            + String(" WHERE ")
+            + ts_col
+            + String(" < $1 AND ")
+            + ts_col
+            + String(" >= ")
+            + String(LEGACY_TS_FLOOR_MS)
+        )
+        if where_extra.byte_length() > 0:
+            sql += String(" AND ") + where_extra.copy()
+        sql += (
+            String(" ORDER BY ")
+            + ts_col
+            + String(" FOR UPDATE SKIP LOCKED LIMIT $2) RETURNING ")
+            + id_col
+        )
+        var result = store.query(sql, params, MX_DB_TIMEOUT_MS)
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return len(result.rows)
+    except e:
+        try:
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+        except:
+            pass
+        raise e
+
+
+def prune_processed_inbox[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete processed inbox rows older than the cutoff (horizon W).
+
+    Processed rows are the redelivery dedupe memory; only the
+    `processed` status is ever touched here - never new/buffered/
+    processing (the seq-based prune in drain is separate)."""
+    return _prune_age_batch(
+        store, String("mx_inbox"), String("msg_id"), String("received_ms"),
+        String("status = 'processed'"), older_than_ms, limit,
+    )
+
+
+def prune_idem_keys[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete idempotency keys older than the cutoff (W + ~1 h).
+
+    The key produces the 409 on a changed body, so it must outlive the
+    answers it guards (replies/effects at W) - the horizon ordering is
+    the host's cutoff choice, anchored here in one function."""
+    return _prune_age_batch(
+        store, String("mx_idem_keys"), String("key"),
+        String("created_ms"), String(), older_than_ms, limit,
+    )
+
+
+def prune_sent_outbox[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete sent outbox rows older than the cutoff (3 d after sent).
+
+    `updated_ms` is the sent time for `sent` rows. Never touches
+    pending/in_progress/dead."""
+    return _prune_age_batch(
+        store, String("mx_outbox"), String("id"), String("updated_ms"),
+        String("status = 'sent'"), older_than_ms, limit,
+    )
+
+
+def prune_dead_letters[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Delete dead letters older than the cutoff (30 d).
+
+    The caller counts/logs the returned number before it is gone
+    (the host accumulates it in retention_pruned_total and logs)."""
+    return _prune_age_batch(
+        store, String("mx_dead_letters"), String("id"),
+        String("failed_ms"), String(), older_than_ms, limit,
+    )
+
+
 def prune_protect_form_sqls() -> List[String]:
     """The delivery-id spellings a prune guard must match (one place).
 

@@ -23,7 +23,11 @@ from mxdb_pg.durable import (
     load_inbox_row,
     plant_effect_intent,
     prune_replies,
+    prune_dead_letters,
+    prune_idem_keys,
+    prune_processed_inbox,
     prune_resolved_effects,
+    prune_sent_outbox,
     rollup_and_prune_effects,
     prune_txn_in_schema,
     record_dead_letter,
@@ -480,6 +484,80 @@ def main() raises:
     _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
     _ = db.query(String("DELETE FROM mx_billing_daily"), List[DbValue](), 5000)
     _ = db.query(String("DELETE FROM mx_inbox"), List[DbValue](), 5000)
+
+    # Age-delete property tests (reviewer round 6/7): per table a young
+    # row survives, an old row goes, a legacy-domain (uptime) row survives,
+    # and an in-flight/unresolved row survives. Cutoff 1000090000000.
+    _ = db.query(
+        String(
+            "INSERT INTO mx_inbox(msg_id, peer_node, body, status, "
+            "received_ms) VALUES "
+            "('old-ok', 'n', 'x', 'processed', 1000000001000), "
+            "('young', 'n', 'x', 'processed', 1000095000000), "
+            "('legacy', 'n', 'x', 'processed', 40557145), "
+            "('stuck', 'n', 'x', 'processing', 1000000001000), "
+            "('fresh', 'n', 'x', 'new', 1000000001000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "processed-inbox prune: old goes, young/legacy/in-flight survive",
+        prune_processed_inbox(db, 1000090000000, 10) == 1,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_idem_keys(key, body_hash, created_ms) VALUES "
+            "('k-old', 'h', 1000000001000), ('k-young', 'h', 1000095000000), "
+            "('k-legacy', 'h', 40557145)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "idem prune: old goes, young/legacy survive",
+        prune_idem_keys(db, 1000090000000, 10) == 1,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_outbox(id, node, op, target, body, status, "
+            "attempts, next_attempt_ms, dedupe_key, created_ms, updated_ms) "
+            "VALUES "
+            "('o-old', 'n', 'send', 't', 'b', 'sent', 0, 0, 'd-old', "
+            "1000000001000, 1000000001000), "
+            "('o-pend', 'n', 'send', 't', 'b', 'pending', 0, 0, 'd-pend', "
+            "1000000001000, 1000000001000), "
+            "('o-young', 'n', 'send', 't', 'b', 'sent', 0, 0, 'd-young', "
+            "1000000001000, 1000095000000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "sent-outbox prune: old sent goes, pending/young survive",
+        prune_sent_outbox(db, 1000090000000, 10) == 1,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_dead_letters(id, target, body, reason, "
+            "failed_ms) VALUES "
+            "('dl-old', 't', 'b', 'r', 1000000001000), "
+            "('dl-young', 't', 'b', 'r', 1000095000000), "
+            "('dl-legacy', 't', 'b', 'r', 40557145)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "dead-letter prune: old goes, young/legacy survive",
+        prune_dead_letters(db, 1000090000000, 10) == 1,
+    )
+    _ = db.query(String("DELETE FROM mx_inbox"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_idem_keys"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_outbox"), List[DbValue](), 5000)
+    _ = db.query(
+        String("DELETE FROM mx_dead_letters"), List[DbValue](), 5000
+    )
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.

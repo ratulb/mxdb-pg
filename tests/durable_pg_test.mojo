@@ -13,6 +13,7 @@ from mxdb_pg.durable import (
     complete_effect,
     enqueue_outbox,
     conv_open,
+    conv_set_retain,
     count_dead_letters,
     db_now_ms,
     init_durable_schema,
@@ -40,6 +41,8 @@ from mxdb_pg.durable import (
     transcript_append,
     transcript_blob_get,
     transcript_chain_head,
+    transcript_delete_exported,
+    transcript_export_candidates,
     transcript_read_range,
     transcript_resync_probe,
     MX_TRANSCRIPT_MARKER_TEXT,
@@ -629,6 +632,63 @@ def main() raises:
         prune_unreferenced_blobs(db, 1000090000000, 10) == 2,
     )
     _ = db.query(String("DELETE FROM mx_blobs"), List[DbValue](), 5000)
+
+    # Transcript export candidates + guarded delete: idle unpinned conv
+    # is a candidate; retain-pinned and young convs are not; a delete
+    # with a stale expected_last deletes nothing; the right one deletes
+    # rows + conv.
+    _ = conv_open(db, String("exp-old"), String("a"), String(), -1, 1000000001000)
+    _ = conv_open(db, String("exp-pin"), String("a"), String(), -1, 1000000001000)
+    _ = conv_open(db, String("exp-young"), String("a"), String(), -1, 1000095000000)
+    _ = conv_set_retain(db, String("exp-pin"), True)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_transcript(conv_id, seq, role, content_text, "
+            "content_hash, content_size, prev_hash, chain_hash, created_ms) "
+            "VALUES "
+            "('exp-old', 0, 'user', 'hello', 'h0', 5, 'genesis', 'ch0', "
+            "1000000001000), "
+            "('exp-old', 1, 'assistant', 'world', 'h1', 5, 'ch0', 'ch1', "
+            "1000000002000), "
+            "('exp-pin', 0, 'user', 'keepme', 'h2', 6, 'genesis', 'chp', "
+            "1000000001000) "
+            "ON CONFLICT(conv_id, seq) DO NOTHING"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    var cand = transcript_export_candidates(db, 1000090000000, 10)
+    t.check(
+        "export candidates: idle unpinned only (1 row)",
+        len(cand.rows) == 1 and cand.rows[0][0].text == "exp-old",
+    )
+    t.check(
+        "guarded delete refuses a stale expected_last",
+        transcript_delete_exported(db, String("exp-old"), 999, 1) == 0,
+    )
+    t.check(
+        "guarded delete removes the exported conv rows",
+        transcript_delete_exported(db, String("exp-old"), 1000000002000, 1)
+        == 2,
+    )
+    var exp_left = db.query(
+        String(
+            "SELECT count(*) FROM mx_transcript WHERE conv_id = 'exp-pin'"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check("retain-pinned conv untouched", exp_left.rows[0][0].text == "1")
+    _ = db.query(
+        String("DELETE FROM mx_transcript WHERE conv_id = 'exp-pin'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_conv WHERE conv_id IN ('exp-pin', 'exp-young')"),
+        List[DbValue](),
+        5000,
+    )
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.

@@ -55,6 +55,12 @@ def _number(value: String) raises -> Int:
 def durable_session_sql() -> List[String]:
     var out = List[String]()
     out.append(String("SET synchronous_commit = on"))
+    out.append(
+        String(
+            "ALTER TABLE mx_conv ADD COLUMN IF NOT EXISTS retain "
+            "BOOLEAN NOT NULL DEFAULT false"
+        )
+    )
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS corr TEXT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS updated_ms BIGINT"))
     out.append(String("ALTER TABLE mx_inbox ADD COLUMN IF NOT EXISTS sender TEXT"))
@@ -251,7 +257,8 @@ def durable_ddl() -> List[String]:
         String(
             "CREATE TABLE IF NOT EXISTS mx_conv ("
             "conv_id TEXT PRIMARY KEY, actor TEXT NOT NULL, parent_conv TEXT, "
-            "fork_seq INTEGER, created_ms BIGINT NOT NULL)"
+            "fork_seq INTEGER, created_ms BIGINT NOT NULL, "
+            "retain BOOLEAN NOT NULL DEFAULT false)"
         )
     )
     out.append(
@@ -2436,6 +2443,138 @@ def blob_put[D: DBStore & Movable & Deinitable](
         MX_DB_TIMEOUT_MS,
     )
     return _value(result, 0, 0)
+
+
+def conv_set_retain[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, retain: Bool
+) raises -> Bool:
+    """Pin/unpin a conversation against transcript export+drop."""
+    var params = List[DbValue]()
+    params.append(_txt(conv_id))
+    params.append(DbValue(False, String("true" if retain else "false")))
+    var result = store.query(
+        String(
+            "UPDATE mx_conv SET retain = $2::boolean WHERE conv_id = $1::text "
+            "RETURNING conv_id"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+    return len(result.rows) > 0
+
+
+def transcript_export_candidates[D: DBStore & Movable & Deinitable](
+    mut store: D, idle_before_ms: Int, limit: Int
+) raises -> DbResult:
+    """Conversations idle since before the cutoff and not retain-pinned.
+
+    Rows: conv_id, last_ms (latest transcript activity, else conv
+    creation), row_count. Legacy-domain rows (last activity below the
+    floor) are never candidates - same protection as the age deletes."""
+    var params = List[DbValue]()
+    params.append(_num(idle_before_ms))
+    params.append(_num(limit))
+    return store.query(
+        String(
+            "SELECT conv_id, last_ms, rows FROM ("
+            "SELECT c.conv_id AS conv_id, "
+            "COALESCE(max(t.created_ms), c.created_ms) AS last_ms, "
+            "count(t.seq) AS rows "
+            "FROM mx_conv c LEFT JOIN mx_transcript t "
+            "ON t.conv_id = c.conv_id "
+            "WHERE c.retain = false "
+            "GROUP BY c.conv_id, c.created_ms"
+            ") s WHERE s.last_ms < $1 AND s.last_ms >= "
+            + String(LEGACY_TS_FLOOR_MS)
+            + " ORDER BY s.last_ms LIMIT $2"
+        ),
+        params,
+        MX_DB_TIMEOUT_MS,
+    )
+
+
+def transcript_delete_exported[D: DBStore & Movable & Deinitable](
+    mut store: D, conv_id: String, expected_last_ms: Int, max_seq: Int
+) raises -> Int:
+    """Delete an exported conversation after re-checking it went idle.
+
+    Under the pruner lock: refuses (returns 0, deletes nothing) when the
+    conv was retain-pinned or gained activity past `expected_last_ms`
+    since the export read - a row appended in between must never be
+    deleted unexported. Returns transcript rows deleted."""
+    _ = store.query(String("BEGIN"), List[DbValue](), MX_DB_TIMEOUT_MS)
+    try:
+        var lock = store.query(
+            String("SELECT pg_try_advisory_xact_lock(8417321)"),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
+        if _value(lock, 0, 0) != String("t"):
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+            return 0
+        var params = List[DbValue]()
+        params.append(_txt(conv_id))
+        params.append(_num(expected_last_ms))
+        params.append(_num(max_seq))
+        var guard_params = List[DbValue]()
+        guard_params.append(_txt(conv_id))
+        var guard = store.query(
+            String(
+                "SELECT c.retain::text, "
+                "COALESCE(max(t.created_ms), c.created_ms)::text "
+                "FROM mx_conv c LEFT JOIN mx_transcript t "
+                "ON t.conv_id = c.conv_id "
+                "WHERE c.conv_id = $1::text "
+                "GROUP BY c.conv_id, c.created_ms, c.retain"
+            ),
+            guard_params,
+            MX_DB_TIMEOUT_MS,
+        )
+        if len(guard.rows) != 1:
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+            return 0
+        var retain_txt = _value(guard, 0, 0)
+        var last_txt = _value(guard, 0, 1)
+        if retain_txt == String("true") or last_txt != String(
+            expected_last_ms
+        ):
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+            return 0
+        var del_params = List[DbValue]()
+        del_params.append(_txt(conv_id))
+        del_params.append(_num(max_seq))
+        var deleted = store.query(
+            String(
+                "DELETE FROM mx_transcript WHERE conv_id = $1::text "
+                "AND seq <= $2::int RETURNING seq"
+            ),
+            del_params,
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(
+            String(
+                "DELETE FROM mx_conv WHERE conv_id = $1::text "
+                "AND retain = false"
+            ),
+            guard_params,
+            MX_DB_TIMEOUT_MS,
+        )
+        _ = store.query(String("COMMIT"), List[DbValue](), MX_DB_TIMEOUT_MS)
+        return len(deleted.rows)
+    except e:
+        try:
+            _ = store.query(
+                String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
+            )
+        except:
+            pass
+        raise e
 
 
 def transcript_append[D: DBStore & Movable & Deinitable](

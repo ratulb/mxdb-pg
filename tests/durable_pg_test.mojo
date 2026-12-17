@@ -428,6 +428,53 @@ def main() raises:
     t.check("intent effect kept by rollup", effects_left.rows[0][0].text == "keep")
     _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
     _ = db.query(String("DELETE FROM mx_billing_daily"), List[DbValue](), 5000)
+    # Prune invariant (reviewer): a resolved effect that still belongs to
+    # a turn with a non-terminal inbox row is never pruned, however old -
+    # replay of a stuck turn needs its journaled results. Once the turn is
+    # terminal the same effect is pruned, so the guard is not "never prune".
+    _ = db.query(String("DELETE FROM mx_inbox"), List[DbValue](), 5000)
+    _ = db.query(
+        String(
+            "INSERT INTO mx_inbox(msg_id, peer_node, body, status, "
+            "received_ms) VALUES "
+            "('in:node-a:m1', 'node-a', 'x', 'processing', 1000000001000), "
+            "('in:node-a:m2', 'node-a', 'x', 'processing', 1000000001000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effects(effect_id, actor, scope, generation, "
+            "status, created_ms, updated_ms) VALUES "
+            "('node-a:svc:orderA:in%3Anode-a%3Am1:1', 'orderA', '0', 1, "
+            "'done', 1000000001000, 1000000001000), "
+            "('node-a:svc|orderA|in:node-a:m2|1', 'orderA', '0', 1, "
+            "'expired', 1000000001000, 1000000001000)"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "rollup keeps effects of non-terminal turns (ask + generic id forms)",
+        rollup_and_prune_effects(db, 1000090000000, 10) == 0,
+    )
+    var protected = db.query(
+        String("SELECT count(*) FROM mx_effects"), List[DbValue](), 5000
+    )
+    t.check("protected effects survive", protected.rows[0][0].text == "2")
+    _ = db.query(
+        String("UPDATE mx_inbox SET status = 'processed'"),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "rollup prunes them once the turn is terminal",
+        rollup_and_prune_effects(db, 1000090000000, 10) == 2,
+    )
+    _ = db.query(String("DELETE FROM mx_effects"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_billing_daily"), List[DbValue](), 5000)
+    _ = db.query(String("DELETE FROM mx_inbox"), List[DbValue](), 5000)
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.

@@ -1485,6 +1485,24 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
         if _value(lock, 0, 0) != String("t"):
             _ = store.query(String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS)
             return 0
+        # A resolved effect that still belongs to a turn with a
+        # non-terminal inbox row must survive however old it is: a crash
+        # can leave the turn `processing`, and its replay needs the
+        # journaled results. Collect the protecting ids ONCE per tick
+        # (non-terminal inbox rows are few) instead of scanning the inbox
+        # per candidate effect. Effect ids embed the trigger message id
+        # either raw (generic effects, `svc|actor|<msg id>|seq`) or
+        # URL-encoded (asks, `svc:actor:in%3A...:seq`), so match both.
+        _ = store.query(
+            String(
+                "CREATE TEMP TABLE mx_prune_protect ON COMMIT DROP AS "
+                "SELECT msg_id, replace(msg_id, ':', '%3A') AS enc_msg_id "
+                "FROM mx_inbox WHERE status NOT IN "
+                "('processed', 'failed', 'dead', 'tombstone', 'expired')"
+            ),
+            List[DbValue](),
+            MX_DB_TIMEOUT_MS,
+        )
         var params = List[DbValue]()
         params.append(_num(older_than_ms))
         params.append(_num(limit))
@@ -1492,12 +1510,15 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
             String(
                 "CREATE TEMP TABLE mx_prune_batch ON COMMIT DROP AS "
                 "SELECT effect_id, COALESCE(updated_ms, created_ms) "
-                "AS resolved_ms FROM mx_effects "
+                "AS resolved_ms FROM mx_effects e "
                 "WHERE status IN ('done', 'expired', 'fault') "
                 "AND COALESCE(updated_ms, created_ms) < $1 "
                 "AND COALESCE(updated_ms, created_ms) >= "
                 + String(LEGACY_TS_FLOOR_MS)
-                + " ORDER BY 2 LIMIT $2"
+                + " AND NOT EXISTS (SELECT 1 FROM mx_prune_protect p "
+                "WHERE position(p.msg_id in e.effect_id) > 0 "
+                "OR position(p.enc_msg_id in e.effect_id) > 0) "
+                "ORDER BY 2 LIMIT $2"
             ),
             params,
             MX_DB_TIMEOUT_MS,

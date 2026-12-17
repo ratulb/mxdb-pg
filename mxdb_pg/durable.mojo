@@ -1462,6 +1462,28 @@ def prune_resolved_effects[D: DBStore & Movable & Deinitable](
     return len(result.rows)
 
 
+def prune_protect_form_sqls() -> List[String]:
+    """The delivery-id spellings a prune guard must match (one place).
+
+    Effect ids embed the trigger message id in every spelling the id
+    minters produce:
+    - raw: generic journal ids `svc|actor|<msg id>|seq` carry the msg id
+      verbatim (e.g. `in:node-b:KIB`);
+    - URL-encoded: ask ids carry it escaped (`in%3Anode-b%3AKIB`);
+    - decoded: an inbox msg id stored escaped must still protect an
+      effect id that carries the decoded form.
+    Derived from the running match (reviewer round 7): adding this list
+    in ONE function means a new spelling is a one-line change here and
+    the durable tests pin all three forms. A future `delivery_id`
+    column on mx_effects would replace string matching entirely.
+    """
+    var forms = List[String]()
+    forms.append(String("msg_id"))
+    forms.append(String("replace(msg_id, ':', '%3A')"))
+    forms.append(String("replace(msg_id, '%3A', ':')"))
+    return forms^
+
+
 def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
     mut store: D, older_than_ms: Int, limit: Int
 ) raises -> Int:
@@ -1491,18 +1513,23 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
         # journaled results. Collect the protecting ids ONCE per tick
         # (non-terminal inbox rows are few) instead of scanning the inbox
         # per candidate effect. Effect ids embed the trigger message id
-        # either raw (generic effects, `svc|actor|<msg id>|seq`) or
-        # URL-encoded (asks, `svc:actor:in%3A...:seq`), so match both.
-        _ = store.query(
-            String(
-                "CREATE TEMP TABLE mx_prune_protect ON COMMIT DROP AS "
-                "SELECT msg_id, replace(msg_id, ':', '%3A') AS enc_msg_id "
-                "FROM mx_inbox WHERE status NOT IN "
-                "('processed', 'failed', 'dead', 'tombstone', 'expired')"
-            ),
-            List[DbValue](),
-            MX_DB_TIMEOUT_MS,
+        # in every spelling the minters produce (see
+        # prune_protect_form_sqls), so match all of them.
+        var protect_sql = String(
+            "CREATE TEMP TABLE mx_prune_protect ON COMMIT DROP AS "
         )
+        var forms = prune_protect_form_sqls()
+        for fi in range(len(forms)):
+            if fi > 0:
+                protect_sql += String(" UNION ALL ")
+            protect_sql += (
+                String("SELECT ")
+                + forms[fi].copy()
+                + String(" AS form FROM mx_inbox WHERE status NOT IN "
+                         "('processed', 'failed', 'dead', 'tombstone', "
+                         "'expired')")
+            )
+        _ = store.query(protect_sql, List[DbValue](), MX_DB_TIMEOUT_MS)
         var params = List[DbValue]()
         params.append(_num(older_than_ms))
         params.append(_num(limit))
@@ -1516,8 +1543,7 @@ def rollup_and_prune_effects[D: DBStore & Movable & Deinitable](
                 "AND COALESCE(updated_ms, created_ms) >= "
                 + String(LEGACY_TS_FLOOR_MS)
                 + " AND NOT EXISTS (SELECT 1 FROM mx_prune_protect p "
-                "WHERE position(p.msg_id in e.effect_id) > 0 "
-                "OR position(p.enc_msg_id in e.effect_id) > 0) "
+                "WHERE position(p.form in e.effect_id) > 0) "
                 "ORDER BY 2 LIMIT $2"
             ),
             params,

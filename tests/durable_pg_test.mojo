@@ -26,6 +26,7 @@ from mxdb_pg.durable import (
     prune_dead_letters,
     prune_idem_keys,
     prune_processed_inbox,
+    prune_unreferenced_blobs,
     prune_resolved_effects,
     prune_sent_outbox,
     rollup_and_prune_effects,
@@ -558,6 +559,76 @@ def main() raises:
     _ = db.query(
         String("DELETE FROM mx_dead_letters"), List[DbValue](), 5000
     )
+
+    # Blob sweep property tests: referenced (transcript content_ref and
+    # effect-result text_ref) survives, unreferenced old goes, young
+    # survives the grace, legacy-domain survives. Cutoff 1000090000000.
+    _ = db.query(
+        String(
+            "INSERT INTO mx_blobs(hash, size, bytes, created_ms) VALUES "
+            "('sha256:ref000', 1, decode('aa', 'hex'), 1000000001000), "
+            "('sha256:dead00', 1, decode('bb', 'hex'), 1000000001000), "
+            "('sha256:young0', 1, decode('cc', 'hex'), 1000095000000), "
+            "('sha256:legacy', 1, decode('dd', 'hex'), 40557145) "
+            "ON CONFLICT(hash) DO NOTHING"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_transcript(conv_id, seq, role, content_ref, "
+            "content_hash, content_size, prev_hash, chain_hash, created_ms) "
+            "VALUES "
+            "('c1', 0, 'user', 'blob:sha256:ref000', 'h', 2, 'genesis', "
+            "'ch0', 1000000001000) "
+            "ON CONFLICT(conv_id, seq) DO NOTHING"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_effects(effect_id, actor, scope, generation, "
+            "status, created_ms, updated_ms, result) VALUES "
+            "('sweep:1', 'a', '0', 1, 'done', 1000000001000, "
+            "1000000001000, '<text_ref><hash>sha256:dead00</hash></text_ref>')"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "blob sweep: referenced survive, young/legacy survive",
+        prune_unreferenced_blobs(db, 1000090000000, 10) == 0,
+    )
+    _ = db.query(
+        String(
+            "INSERT INTO mx_blobs(hash, size, bytes, created_ms) VALUES "
+            "('sha256:orphan', 1, decode('ee', 'hex'), 1000000001000) "
+            "ON CONFLICT(hash) DO NOTHING"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "blob sweep deletes the unreferenced old blob only",
+        prune_unreferenced_blobs(db, 1000090000000, 10) == 1,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_transcript WHERE conv_id = 'c1'"),
+        List[DbValue](),
+        5000,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_effects WHERE effect_id = 'sweep:1'"),
+        List[DbValue](),
+        5000,
+    )
+    t.check(
+        "blob sweep frees hashes once references are gone",
+        prune_unreferenced_blobs(db, 1000090000000, 10) == 2,
+    )
+    _ = db.query(String("DELETE FROM mx_blobs"), List[DbValue](), 5000)
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.

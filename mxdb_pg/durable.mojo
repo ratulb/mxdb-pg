@@ -1580,6 +1580,38 @@ def prune_dead_letters[D: DBStore & Movable & Deinitable](
     )
 
 
+def prune_unreferenced_blobs[D: DBStore & Movable & Deinitable](
+    mut store: D, older_than_ms: Int, limit: Int
+) raises -> Int:
+    """Mark-and-sweep: delete blobs older than the cutoff (the grace
+    window is the caller's cutoff) that nothing live references.
+
+    Reachable = the hash appears in a transcript row's `content_ref`,
+    an effect result tree (`<text_ref>` handle), a stored reply body,
+    or a dead-letter body (`<blob_ref>` preview handle). Anything else
+    past the grace is orphaned overwrite garbage: content-addressed
+    puts are idempotent, but the bytes accumulate forever without a
+    sweep. Same floor/lock/batch rules as the age deletes."""
+    var extra = (
+        String(
+            "NOT EXISTS (SELECT 1 FROM mx_transcript t "
+            "WHERE t.content_ref IS NOT NULL "
+            "AND position(mx_blobs.hash in t.content_ref) > 0) "
+            "AND NOT EXISTS (SELECT 1 FROM mx_effects e "
+            "WHERE e.result IS NOT NULL "
+            "AND position(mx_blobs.hash in e.result) > 0) "
+            "AND NOT EXISTS (SELECT 1 FROM mx_replies r "
+            "WHERE position(mx_blobs.hash in r.body) > 0) "
+            "AND NOT EXISTS (SELECT 1 FROM mx_dead_letters d "
+            "WHERE position(mx_blobs.hash in d.body) > 0)"
+        )
+    )
+    return _prune_age_batch(
+        store, String("mx_blobs"), String("hash"),
+        String("created_ms"), extra, older_than_ms, limit,
+    )
+
+
 def prune_protect_form_sqls() -> List[String]:
     """The delivery-id spellings a prune guard must match (one place).
 

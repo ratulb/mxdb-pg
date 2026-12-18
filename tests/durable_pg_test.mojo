@@ -657,6 +657,36 @@ def main() raises:
         List[DbValue](),
         5000,
     )
+    # A live instance snapshot referencing the conv makes it ineligible
+    # (reviewer round 7 A1): deleting it would leave the actor pointing
+    # into missing rows. Remove the snapshot and it is eligible again.
+    _ = db.query(
+        String(
+            "INSERT INTO mx_instances(key, node, actor, snapshot, "
+            "generation, updated_ms) VALUES "
+            "('n:a', 'n', 'a', "
+            "'<snapshot><data><conv_id>exp-old</conv_id></data>"
+            "</snapshot>', 1, 1000000001000) "
+            "ON CONFLICT(key) DO NOTHING"
+        ),
+        List[DbValue](),
+        5000,
+    )
+    var cand_blocked = transcript_export_candidates(db, 1000090000000, 10)
+    t.check(
+        "export candidates: snapshot-referenced conv excluded",
+        len(cand_blocked.rows) == 0,
+    )
+    t.check(
+        "guarded delete refuses a snapshot-referenced conv",
+        transcript_delete_exported(db, String("exp-old"), 1000000002000, 1)
+        == 0,
+    )
+    _ = db.query(
+        String("DELETE FROM mx_instances WHERE key = 'n:a'"),
+        List[DbValue](),
+        5000,
+    )
     var cand = transcript_export_candidates(db, 1000090000000, 10)
     t.check(
         "export candidates: idle unpinned only (1 row)",

@@ -2483,6 +2483,8 @@ def transcript_export_candidates[D: DBStore & Movable & Deinitable](
             "FROM mx_conv c LEFT JOIN mx_transcript t "
             "ON t.conv_id = c.conv_id "
             "WHERE c.retain = false "
+            "AND NOT EXISTS (SELECT 1 FROM mx_instances i "
+            "WHERE position(c.conv_id in i.snapshot) > 0) "
             "GROUP BY c.conv_id, c.created_ms"
             ") s WHERE s.last_ms < $1 AND s.last_ms >= "
             + String(LEGACY_TS_FLOOR_MS)
@@ -2539,9 +2541,19 @@ def transcript_delete_exported[D: DBStore & Movable & Deinitable](
             return 0
         var retain_txt = _value(guard, 0, 0)
         var last_txt = _value(guard, 0, 1)
+        var ptr_params = List[DbValue]()
+        ptr_params.append(_txt(conv_id))
+        var ptr = store.query(
+            String(
+                "SELECT 1 FROM mx_instances i "
+                "WHERE position($1::text in i.snapshot) > 0 LIMIT 1"
+            ),
+            ptr_params,
+            MX_DB_TIMEOUT_MS,
+        )
         if retain_txt == String("true") or last_txt != String(
             expected_last_ms
-        ):
+        ) or len(ptr.rows) > 0:
             _ = store.query(
                 String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
             )

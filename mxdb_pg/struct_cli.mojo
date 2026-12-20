@@ -126,9 +126,8 @@ def _harness(module: String, type_name: String) -> String:
 
 def _write_harness(text: String) raises:
     _ = run("mkdir -p " + HARNESS_DIR)
-    var f = FileHandle(HARNESS_PATH, "w")
-    _ = f.write(text)
-    f.close()
+    with open(HARNESS_PATH, "w") as f:
+        _ = f.write(text)
 
 
 def _parse_descriptor(text: String) raises -> DocDef:
@@ -254,7 +253,7 @@ def run_cli(args: List[String]) raises -> String:
         cmd += " -I " + _search_path(inc)
     cmd += " " + HARNESS_PATH + " 2>&1; echo RC=$?"
     var out = run(cmd)
-    if out.find("RC=0") < 0:
+    if "RC=0" not in out:
         raise Error("struct-ddl: harness failed:\n" + out)
 
     var d = _parse_descriptor(out)

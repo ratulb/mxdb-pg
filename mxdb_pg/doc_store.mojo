@@ -440,7 +440,7 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
         return _page(result, req.bodies, req.limit, max_bytes)
 
     def _link(self, d: DocDef, via: String) raises -> LinkIndex:
-        if via.find("/") >= 0:
+        if "/" in via:
             var pieces = via.split("/")
             if len(pieces) != 2:
                 raise fault("denied", "referrer path must be 'list/member'")
@@ -873,7 +873,7 @@ struct PostgresDocStore[D: DBStore & Deinitable & Movable](DocStore, Movable):
             except e:
                 self._rollback(timeout_ms)
                 var text = String(e)
-                if idem and (String(text).find("indeterminate") >= 0):
+                if idem and ("indeterminate" in String(text)):
                     return self.settle_txn(req.idem_key, req_hash, timeout_ms)
                 raise e
             return out^

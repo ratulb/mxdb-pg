@@ -65,7 +65,7 @@ def main() raises:
     try:
         _ = migrate_db_schema(db,"svc",parse_schema(SRC_V2)^,5000)
     except e:
-        drift = String(e).find("drift") >= 0 or String(e).find("schema") >= 0
+        drift = "drift" in String(e) or "schema" in String(e)
     t.check("phaseB refuses drift", drift)
 
     # readiness refuses drift (never auto-migrates)
@@ -73,7 +73,7 @@ def main() raises:
     try:
         _ = readiness(db,"svc",parse_schema(SRC_V2)^,5000)
     except e:
-        rf = String(e).find("drift") >= 0 or String(e).find("schema") >= 0
+        rf = "drift" in String(e) or "schema" in String(e)
     t.check("readiness refuses drift", rf)
 
     # reserved names rejected
@@ -105,7 +105,7 @@ def main() raises:
         var docs3=List[String](); docs3.append("<item><id>a</id><name>CHANGED</name></item>")
         _ = apply_seed(db,pg,"orders",1,docs3,5000)
     except e:
-        mismatch = String(e).find("digest mismatch") >= 0
+        mismatch = "digest mismatch" in String(e)
     t.check("seed digest mismatch fault", mismatch)
     t.eq("seed unchanged after mismatch",_scalar(db,"SELECT count(*) FROM \""+pg+"\".mx_seed"),"1")
 

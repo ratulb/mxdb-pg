@@ -251,7 +251,7 @@ struct FakeDurableDB(DBStore, Movable):
             return result^
         if (
             sql.startswith("INSERT INTO mx_effects(")
-            and sql.find(String("deadline_ms")) >= 0
+            and String("deadline_ms") in sql
         ):
             var id = params[0].text
             if id not in self.effects:

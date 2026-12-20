@@ -164,9 +164,9 @@ def test_scan(mut t: Tally) raises:
     t.check("scan first body", has_first_body)
 
     var q = store.db.queries[0]
-    t.check("scan keyset", q.find("\"id\" > $1") >= 0)
-    t.check("scan null after", q.find("$1::text IS NULL") >= 0)
-    t.check("scan limit+1", q.find("LIMIT $2") >= 0)
+    t.check("scan keyset", "\"id\" > $1" in q)
+    t.check("scan null after", "$1::text IS NULL" in q)
+    t.check("scan limit+1", "LIMIT $2" in q)
     t.eq("scan after param", store.db.seen[0][0].text, "0")
     t.eq("scan limit param", store.db.seen[0][1].text, "3")
     t.eq("scan byte param", store.db.seen[0][2].text, "1000")
@@ -181,7 +181,7 @@ def test_scan(mut t: Tally) raises:
     )
     t.check("scan keys-only one row", len(kpage.rows) == 1)
     t.check("scan keys-only no body", not kpage.rows[0].body)
-    t.check("scan keys-only null body", kstore.db.queries[0].find("NULL::text") >= 0)
+    t.check("scan keys-only null body", "NULL::text" in kstore.db.queries[0])
 
     var cut = FakeDB()
     var crows = List[List[DbValue]]()
@@ -223,8 +223,8 @@ def test_referrers(mut t: Tally) raises:
     )
     t.check("referrers single row", len(page.rows) == 1)
     var q = store.db.queries[0]
-    t.check("referrers single column", q.find("\"customer\" = $1") >= 0)
-    t.check("referrers single no link table", q.find("EXISTS") < 0)
+    t.check("referrers single column", "\"customer\" = $1" in q)
+    t.check("referrers single no link table", "EXISTS" not in q)
     t.eq("referrers target param", store.db.seen[0][0].text, "uuid-1")
 
     var many = FakeDB()
@@ -234,8 +234,8 @@ def test_referrers(mut t: Tally) raises:
         RefReq("shop", "order", "3", "tags", "", False, 10, False, 1000), 100
     )
     var mq = mstore.db.queries[0]
-    t.check("referrers many link table", mq.find("\"acme_shop\".\"order__tags\"") >= 0)
-    t.check("referrers many exists", mq.find("EXISTS") >= 0)
+    t.check("referrers many link table", "\"acme_shop\".\"order__tags\"" in mq)
+    t.check("referrers many exists", "EXISTS" in mq)
 
     var listed = FakeDB()
     listed.push(_result(List[List[DbValue]]()))
@@ -246,7 +246,7 @@ def test_referrers(mut t: Tally) raises:
     )
     t.check(
         "referrers list link table",
-        lstore.db.queries[0].find("\"acme_shop\".\"order__lines__product\"") >= 0,
+        "\"acme_shop\".\"order__lines__product\"" in lstore.db.queries[0],
     )
 
 
@@ -306,11 +306,11 @@ def test_faults(mut t: Tally) raises:
     t.check("mapped integrity code", fault_code(String(integrity)) == "native")
     t.check(
         "mapped integrity subcode",
-        String(integrity).find("native: integrity:") >= 0,
+        "native: integrity:" in String(integrity),
     )
     var unknown = map_pg_error("postgres[42601]: syntax")
     t.check("mapped unknown code", fault_code(String(unknown)) == "native")
-    t.check("mapped unknown no subcode", String(unknown).find("native: postgres") >= 0)
+    t.check("mapped unknown no subcode", "native: postgres" in String(unknown))
 
 
 
@@ -376,11 +376,11 @@ def test_txn(mut t: Tally) raises:
     for q in store.db.queries:
         if q == "BEGIN":
             saw_begin = True
-        if q.find("pg_advisory_xact_lock") >= 0:
+        if "pg_advisory_xact_lock" in q:
             saw_lock = True
-        if q.find("FROM \"acme_shop\".\"mx_txn\"") >= 0:
+        if "FROM \"acme_shop\".\"mx_txn\"" in q:
             saw_lookup = True
-        if q.find("INSERT INTO \"acme_shop\".\"mx_txn\"") >= 0:
+        if "INSERT INTO \"acme_shop\".\"mx_txn\"" in q:
             saw_store = True
         if q == "COMMIT":
             saw_commit = True
@@ -457,7 +457,7 @@ def test_hardening(mut t: Tally) raises:
             Optional[XMLform](XMLform.parse('<customer><id>00000000-0000-0000-0000-000000000001</id></customer>'))))
         _ = store2.txn(req2, 100)
     except e:
-        tomb = fault_code(String(e)) == "native" and String(e).find("transient") >= 0
+        tomb = fault_code(String(e)) == "native" and "transient" in String(e)
     t.check("tombstone transient", tomb)
 
     # indeterminate commit settles: commit fails, settle sees committed result

@@ -425,7 +425,7 @@ def migrate_legacy_timestamps[D: DBStore & Movable & Deinitable](
     Must run at boot before recovery and before the first prune."""
     var columns = legacy_ts_columns()
     for target in columns:
-        var dot = target.find(String("."))
+        var dot = target.find(String(".")).or_else(-1)
         var table = String(target[byte=0:dot])
         var column = String(target[byte=dot + 1 :])
         var probe = store.query(
@@ -2522,7 +2522,7 @@ def transcript_delete_exported[D: DBStore & Movable & Deinitable](
         params.append(_num(max_seq))
         var guard_params = List[DbValue]()
         guard_params.append(_txt(conv_id))
-        var guard = store.query(
+        var guard_row = store.query(
             String(
                 "SELECT c.retain::text, "
                 "COALESCE(max(t.created_ms), c.created_ms)::text "
@@ -2534,13 +2534,13 @@ def transcript_delete_exported[D: DBStore & Movable & Deinitable](
             guard_params,
             MX_DB_TIMEOUT_MS,
         )
-        if len(guard.rows) != 1:
+        if len(guard_row.rows) != 1:
             _ = store.query(
                 String("ROLLBACK"), List[DbValue](), MX_DB_TIMEOUT_MS
             )
             return 0
-        var retain_txt = _value(guard, 0, 0)
-        var last_txt = _value(guard, 0, 1)
+        var retain_txt = _value(guard_row, 0, 0)
+        var last_txt = _value(guard_row, 0, 1)
         var ptr_params = List[DbValue]()
         ptr_params.append(_txt(conv_id))
         var ptr = store.query(

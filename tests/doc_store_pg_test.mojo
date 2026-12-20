@@ -162,7 +162,7 @@ def test_real(mut t: Tally) raises:
     try:
         _ = store.txn(bad_hash, 5000)
     except e:
-        conflict = fault_code(String(e)) == "native" and String(e).find("conflict") >= 0
+        conflict = fault_code(String(e)) == "native" and "conflict" in String(e)
     t.check("idem hash mismatch conflict", conflict)
 
     # CAS conflict
@@ -172,7 +172,7 @@ def test_real(mut t: Tally) raises:
     try:
         _ = store.txn(cas, 5000)
     except e:
-        cas_conflict = fault_code(String(e)) == "native" and String(e).find("conflict") >= 0
+        cas_conflict = fault_code(String(e)) == "native" and "conflict" in String(e)
     t.check("cas conflict", cas_conflict)
 
     # update

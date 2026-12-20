@@ -138,7 +138,7 @@ def test_crash_windows(mut t: Tally, pg_schema: String) raises:
     try:
         _ = store.txn(TxnReq("shop", ops^, "w1", ""), 5000)
     except e:
-        conflict = fault_code(e) == "native" and String(e).find("conflict") >= 0
+        conflict = fault_code(e) == "native" and "conflict" in String(e)
     t.check("W-replay-stable key+hash conflict", conflict)
     t.eq("W-replay-stable mx_rev unchanged", _scalar(store.db, "SELECT mx_rev FROM \"" + pg_schema + "\".\"customer\" WHERE id = '100'"), "1")
 
@@ -151,7 +151,7 @@ def test_crash_windows(mut t: Tally, pg_schema: String) raises:
     try:
         _ = _txn(store, "101", "w-tomb", "Blocked", 0, CRASH_HASH)
     except e:
-        tomb_blocked = fault_code(e) == "native" and String(e).find("transient") >= 0
+        tomb_blocked = fault_code(e) == "native" and "transient" in String(e)
     t.check("W-tombstone-first writer blocked transient", tomb_blocked)
     t.eq("W-tombstone-first no write", _scalar(store.db, "SELECT count(*) FROM \"" + pg_schema + "\".\"customer\" WHERE id = '101'"), "0")
     t.eq("W-tombstone-first no committed mx_txn", _scalar(store.db, "SELECT count(*) FROM \"" + pg_schema + "\".mx_txn WHERE id = 'w-tomb' AND state = 'committed'"), "0")
@@ -169,7 +169,7 @@ def test_kill_mid_write(mut t: Tally, pg_schema: String) raises:
 
     # W-kill-mid-write: subprocess drops connection after COMMIT sent, before result read.
     var out_after = _spawn_worker(pg_schema, "200", "k-after", "Zed", "MX_CRASH_AFTER_COMMIT_SENT=1")
-    t.check("W-kill-mid-write worker exited nonzero", out_after.find("RC=99") >= 0, out_after)
+    t.check("W-kill-mid-write worker exited nonzero", "RC=99" in out_after, out_after)
 
     var settled = store.settle_txn("k-after", CRASH_HASH, 5000)
     t.eq("W-kill-mid-write settle stored result", String(settled.revs[0]), "1")
@@ -188,7 +188,7 @@ def test_before_commit(mut t: Tally, pg_schema: String) raises:
 
     # W-before-commit: connection lost before COMMIT sent; nothing applied; safe retry.
     var out_before = _spawn_worker(pg_schema, "300", "k-before", "Nope", "MX_CRASH_BEFORE_COMMIT_SENT=1")
-    t.check("W-before-commit worker exited nonzero", out_before.find("RC=99") >= 0, out_before)
+    t.check("W-before-commit worker exited nonzero", "RC=99" in out_before, out_before)
     t.eq("W-before-commit not applied", _scalar(store.db, "SELECT count(*) FROM \"" + pg_schema + "\".\"customer\" WHERE id = '300'"), "0")
     t.eq("W-before-commit no committed mx_txn", _scalar(store.db, "SELECT count(*) FROM \"" + pg_schema + "\".mx_txn WHERE id = 'k-before' AND state = 'committed'"), "0")
 
@@ -217,7 +217,7 @@ def main() raises:
         return
 
     var built = run("mkdir -p build && mojo build -I . tests/doc_store_crash_worker.mojo -o build/doc_store_crash_worker 2>&1; echo RC=$?")
-    if built.find("RC=0") < 0:
+    if "RC=0" not in built:
         print(built)
         raise Error("failed to build doc_store_crash_worker")
 

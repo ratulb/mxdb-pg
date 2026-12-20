@@ -204,7 +204,7 @@ def _reject_reserved(schema: Schema) raises:
         var n = d.name
         if n.startswith("mx_") or n.startswith("mx-"):
             raise fault("schema", "reserved mx_* document name '" + n + "'")
-        if n.find("__") >= 0:
+        if "__" in n:
             raise fault("schema", "name '" + n + "' may not contain '__'")
         for r in reserved:
             if n == r:
@@ -247,7 +247,7 @@ def apply_seed[D: DBStore & Movable](mut db: D, pg_schema: String, name: String,
     """One transaction per seed; `mx_txn`-style id `seed:<name>:<version>:<n>`; canonical-byte digest; re-run no-op; digest mismatch fault; exempt from mx_txn prune; no dependency ordering."""
     if name.byte_length() == 0:
         raise fault("schema", "seed name required")
-    if name.find(":") >= 0 or name.startswith("seed:"):
+    if ":" in name or name.startswith("seed:"):
         raise fault("schema", "seed name must not contain ':'")
     _begin(db, timeout_ms)
     try:

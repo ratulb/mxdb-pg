@@ -43,8 +43,8 @@ def main() raises:
     var schema2 = parse_schema('<schema name="shop" version="1"><document name="item" key="id"><field name="id" type="text"/></document></schema>')
     var status = boot_db_schema(db, "svc", schema2^, 5000)
     t.eq("created", status, "created")
-    t.check("lock queried", db.queries[1].find("advisory_xact_lock") >= 0)
-    t.check("meta insert present", db.queries[len(db.queries)-2].find("mx_meta") >= 0)
+    t.check("lock queried", "advisory_xact_lock" in db.queries[1])
+    t.check("meta insert present", "mx_meta" in db.queries[len(db.queries)-2])
 
     # verify path
     var db2 = FakeDB()

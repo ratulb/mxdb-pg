@@ -76,7 +76,7 @@ def main() raises:
     try:
         _ = boot_db_schema(db, "svc", schema2^, 5000)
     except e:
-        drift = fault_code(String(e)) == "native" and String(e).find("drift") >= 0
+        drift = fault_code(String(e)) == "native" and "drift" in String(e)
     t.check("drift rejected", drift)
     try: _q(db, 'DROP SCHEMA IF EXISTS "svc_shop" CASCADE')
     except: pass

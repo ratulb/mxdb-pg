@@ -194,7 +194,7 @@ def main() raises:
     var body = _q(
         db2, 'SELECT mx_body FROM "' + pg + "\".customer WHERE id = 'c1'"
     )
-    if body.find("<name>Ann B</name>") >= 0:
+    if "<name>Ann B</name>" in body:
         passed += 1
         print("  ok    mx_body holds the canonical struct XML")
     else:

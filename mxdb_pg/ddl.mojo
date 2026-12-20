@@ -72,7 +72,8 @@ def _sanitize_ident(raw: String) -> String:
         out = String("s")
     var first = out.as_bytes()[0]
     if not ((first >= 97 and first <= 122) or first == 95):
-        out = "s_" + out
+        var prev = out
+        out = "s_" + prev
     return out^
 
 

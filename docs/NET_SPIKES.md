@@ -1,7 +1,7 @@
 <!-- VISION_ALIGNMENT:BEGIN -->
 ## Vision alignment (read first)
 
-**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
+**Standing goal:** preserve + advance `mxloom/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
 <!-- VISION_ALIGNMENT:END -->
 
 # Networking spikes
@@ -23,7 +23,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 | N1 | Can Postgres SSLRequest then TLS upgrade work? | `flare/tls/stream.mojo:767` (`connect_over_tcp`) | **PASS** 2026-11-29: SSLRequest `S` reply + TLS `PING`/`PONG` | upstream PR, else fork patch |
 | N2 | Do TCP read/write timeouts bound a silent peer? | `flare/tcp/stream.mojo:403`, `:624`, `:634` | **PASS** 2026-11-29: 200 ms recv timeout raises within bounds | wrap `Reactor`/poll |
 | N3 | Can SCRAM use SHA-256/PBKDF2? | `flare/crypto`; our `mxdb_pg/scram/` | **PASS** 2026-11-29: RFC 7677 vector | implement vectors in `mxdb-pg` |
-| N4 | How do network commands reach the mxcore scheduler struct? | `mxcore` boundary, not flare | **PASS** 2026-11-29: handler enqueues; pump applies; completion acks | design a queue/pump boundary; do not use `HandoffQueue` |
+| N4 | How do network commands reach the mxloom scheduler struct? | `mxloom` boundary, not flare | **PASS** 2026-11-29: handler enqueues; pump applies; completion acks | design a queue/pump boundary; do not use `HandoffQueue` |
 | N5 | Can `HttpClient` be used from a non-scheduler thread with HTTPS, timeout, streaming? | `flare/http/client.mojo` | **PASS** 2026-11-29: two OS threads, HTTPS chunked reads, read timeout | one client per thread; no shared sockets |
 | N6 | Does `bind_tls` support mTLS and cert reload? | `flare/http/server.mojo`, `flare/tls/acceptor.mojo` | **PASS** 2026-11-29: no-cert refused; live conn survives reload; new conn sees new cert | proxy termination only |
 | N7 | Do in-process and two-process tests work? | `flare.testing` | **PASS** 2026-11-29: `TestClient[H]` + `fork_server` both pass | local harness fix |
@@ -33,7 +33,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 | N11 | Does mojobox `Ddl.columns` metadata map to typed table metadata? | `mxdb_pg/schema_meta.mojo` | **PASS** 2026-11-30: real shop schema output maps text/bigint/integer and notnull/null; malformed lines fail closed | verify catalog against RowDescription before queries |
 | N12 | Can Parse/Bind/Describe/Execute be pipelined with one Sync? | `mxdb_pg/pg_wire.mojo`, `spikes/n12_extended_query.mojo` | **PASS** 2026-11-30: TLS fake server sees `P`,`B`,`D`,`E`,`S` before responding; typed row returns | add statement caching and pooling |
 | N13 | Can a bounded pool lease, reuse, reset, and retire sessions? | `mxdb_pg/pool.mojo`, `mxdb_pg/session_state.mojo`, `spikes/n13_pool.mojo` | **PASS** 2026-11-30: scripted-wire slots reuse by state, `ROLLBACK` on return from `T`, exhaustion fails, failed slot is skipped | add prepared-statement caching |
-| N14 | Are named statements parsed once, reused, closed on eviction, and re-parsed after error? | `mxdb_pg/statement_cache.mojo`, `mxdb_pg/pg_wire.mojo`, `spikes/n14_statement_cache.mojo` | **PASS** 2026-11-30: scripted wire sees `PBDES`, `BDES`, `CPBDES`, and re-parse after `ErrorResponse` | mxcore command/completion adapter |
+| N14 | Are named statements parsed once, reused, closed on eviction, and re-parsed after error? | `mxdb_pg/statement_cache.mojo`, `mxdb_pg/pg_wire.mojo`, `spikes/n14_statement_cache.mojo` | **PASS** 2026-11-30: scripted wire sees `PBDES`, `BDES`, `CPBDES`, and re-parse after `ErrorResponse` | mxloom command/completion adapter |
 
 ## Results
 
@@ -41,7 +41,7 @@ Each spike is one small file that passes or fails. Do them in order. Corrections
 - N1 PASS: `pixi run n1` generated local certs and ran SSLRequest → `S` → `TlsStream.connect_over_tcp` → TLS `PING`/`PONG`.
 - N2 PASS: `pixi run n2` set a 200 ms recv timeout on a silent peer and observed `Timeout: recv` within bounds.
 - N3 PASS: `pixi run n3` implemented PBKDF2-HMAC-SHA256 over `flare.crypto.hmac_sha256` plus OpenSSL `SHA256` and matched RFC 7677 SaltedPassword, StoredKey, ServerKey, ClientProof, and ServerSignature.
-- N4 PASS: `pixi run n4` proved handler → durable outbox → mxcore pump → scheduler apply → completion ack, with no scheduler ownership in the network handler.
+- N4 PASS: `pixi run n4` proved handler → durable outbox → mxloom pump → scheduler apply → completion ack, with no scheduler ownership in the network handler.
 - N5 PASS: `pixi run n5` ran two `spawn_os` clients against an HTTPS chunked server; each used its own `HttpClient`, read incrementally, and hit a 500 ms read timeout.
 - N6 PASS: `pixi run n6` generated one-CA mTLS PKI, refused no-cert clients, kept an established connection alive across `reload_tls()`, served a new cert to fresh handshakes, and still refused no-cert clients afterward.
 - N7 PASS: `pixi run n7` passed both `TestClient[H]` and `fork_server` handler paths.

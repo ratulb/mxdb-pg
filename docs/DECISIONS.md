@@ -1,24 +1,24 @@
 <!-- VISION_ALIGNMENT:BEGIN -->
 ## Vision alignment (read first)
 
-**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` implements generic persistence contracts; `mxpersist`; `mxdb-mongo`.**
+**Standing goal:** preserve + advance `mxloom/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible. **`mxdb-pg` implements generic persistence contracts; `mxpersist`; `mxdb-mongo`.**
 <!-- VISION_ALIGNMENT:END -->
 
 # Networking decisions (2026-11-29)
 
 ## Repo split
 
-- `https://github.com/ratulb/flare` is our fork of `https://github.com/ehsanmok/flare`. Local worktree: `/home/ubuntu/flare`; `origin` is the fork, `upstream` is ehsanmok/flare.
+- `https://github.com/ehsanmok/flare` is the flare we consume (the old `ratulb/flare` fork is gone). Local worktree: `/home/ubuntu/flare`; `upstream` is ehsanmok/flare.
 - `https://github.com/ratulb/mxdb-pg` is the private PostgreSQL driver repo. Local worktree: `/home/ubuntu/mxdb-pg`.
-- Flare changes belong in the flare fork: patch there, add tests, push a branch, open an upstream PR. `mxdb-pg` consumes a pinned flare commit/tag.
-- Do not vendor flare code into `mxdb-pg`. Spike/discussion/interface artifacts live in `mxdb-pg`; flare patches live in the fork.
+- Flare changes belong upstream in `ehsanmok/flare`: patch there, add tests, push a branch, open a PR. `mxdb-pg` consumes a pinned flare commit.
+- Do not vendor flare code into `mxdb-pg`. Spike/discussion/interface artifacts live in `mxdb-pg`; flare patches go upstream.
 
 ## Scope
 
 - `mxdb-pg`: Postgres wire protocol, TCP/TLS transport via flare, SCRAM, typed-table OID codecs, results, pooling.
-- `mxcore`: actors, XML workflows, scheduler, service endpoints, remoting semantics.
+- `mxloom`: actors, XML workflows, scheduler, service endpoints, remoting semantics.
 - XML → schema/typed-table generation is owned outside the driver; `mxdb-pg` consumes generated type/OID metadata.
-- `mxdb_pg/ports.mojo` is a flare-free contract reference: `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxcore contract. Flare imports must stay in a single adapter file.
+- `mxdb_pg/ports.mojo` is a flare-free contract reference: `Wire` is owned by `mxdb-pg`; `HttpOut` is the mxloom contract. Flare imports must stay in a single adapter file.
 
 ## Flare source audit corrections
 
@@ -31,14 +31,14 @@ Earlier discussion was written before reading current flare source. Corrections:
 - N4: flare’s `HandoffQueue` is fd/int accept balancing, not a handler→scheduler request/reply channel.
 - N5/N6/N7: blocking `HttpClient` with streaming reads, mTLS/reload via `bind_tls`/`reload_tls`, and `TestClient`/`fork_server` are present.
 
-## mxcore scheduler boundary
+## mxloom scheduler boundary
 
-The mxcore scheduler is an **in-process struct**, not a thread and not a runtime service. Networking must not spawn, own, or directly mutate it.
+The mxloom scheduler is an **in-process struct**, not a thread and not a runtime service. Networking must not spawn, own, or directly mutate it.
 
 Design direction:
 
 - Network handlers validate/authenticate and durably enqueue commands only.
-- An mxcore-owned pump drains commands into the scheduler struct.
+- An mxloom-owned pump drains commands into the scheduler struct.
 - Replies go through completion handles or durable 202/ack semantics, not direct scheduler calls from flare workers.
 - This is a boundary/ownership design problem, not a flare feature. Do not build it during the initial N0–N3 networking spikes.
 
@@ -51,7 +51,7 @@ Design direction:
 - `mxdb_pg/typed_table.mojo` defines the driver-side schema contract consumed from generated metadata: `ColumnMeta{name, oid, nullable}` plus strict OID codecs and typed result rows.
 - `mxdb_pg/schema_meta.mojo` consumes mojobox `Ddl.columns` lines (`table.column:type:notnull|null`) without depending on mojobox; generated `order.answer:integer:notnull` metadata now feeds `query_typed` end to end in N9.
 - Extended queries pipeline `Parse`, `Bind`, `Describe`, and `Execute` with one trailing `Sync`; unnamed statement/portal keep each call independent until statement caching is added.
-- Pooling tracks `ReadyForQuery` status (`I`/`T`/`E`), refuses to reuse failed slots, and issues `ROLLBACK` before returning a slot left in a transaction. Pool access stays behind the command/completion boundary; mxcore scheduler access is still indirect.
+- Pooling tracks `ReadyForQuery` status (`I`/`T`/`E`), refuses to reuse failed slots, and issues `ROLLBACK` before returning a slot left in a transaction. Pool access stays behind the command/completion boundary; mxloom scheduler access is still indirect.
 - Statement caching is per connection and bounded: first use sends named `Parse`, reuse sends `Bind`/`Describe`/`Execute`/`Sync`, eviction sends `Close` with the replacement pipeline, and server errors invalidate the SQL entry for re-parse.
 - No flare fork patch was needed.
 - Upstream flare now ships `flare.pg` (after v0.13.1). We adopted its SCRAM
@@ -63,7 +63,7 @@ Design direction:
 
 ## Next step
 
-Proceed to the mxcore command/completion adapter. Keep scheduler access behind that boundary and reuse the bounded pool from the adapter only.
+Proceed to the mxloom command/completion adapter. Keep scheduler access behind that boundary and reuse the bounded pool from the adapter only.
 
 # Document store (2026-12-02)
 
@@ -94,7 +94,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   avoid `42P05`, and recovers `COMMIT`-time integrity failures so
   `native`/`integrity` doesn't poison the pool; `pool.recover_failed` resets
   a failed slot and issues `ROLLBACK`.
-- Outside-check reference/crash-window matrix (mxcore DESIGN 19.14/19.6.1):
+- Outside-check reference/crash-window matrix (mxloom DESIGN 19.14/19.6.1):
   `tests/doc_store_ref_runner.mojo` + `tests/doc_store_ref_test.py`
   (`pixi run -e dev test-doc-store-ref-pg`, real Postgres `MX_PG_TEST=1`,
   throwaway schema; hardcoded-from-DESIGN oracle + raw-SQL outside checks +
@@ -109,7 +109,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   `build/` output added to `.gitignore`.
 
 
-# Step 4 seed/migration/collision (mxcore DESIGN 19.16 step 4)
+# Step 4 seed/migration/collision (mxloom DESIGN 19.16 step 4)
 
 - `mxdb_pg/db_boot.mojo`: `migrate_db_schema` (two-phase phase A, `--migrate-only`
   semantics: advisory-locked single txn, create-if-empty + match-or-reject,
@@ -126,7 +126,7 @@ Proceed to the mxcore command/completion adapter. Keep scheduler access behind t
   `mx_meta`/`mx_seed`/`mx_lease` untouched.)
 - Collision/fail-closed: reserved `mx_*`, `mx-*`, `mx_txn`, `mx_meta`, `mx_log`,
   `mx_lease`, `mx_seed`, `__`, identifier limits; namespaced `resolve_pg_schema`;
-  service==host schema reject (mxcore); `pg_name`/`quote_ident`.
+  service==host schema reject (mxloom); `pg_name`/`quote_ident`.
 - v1 note: additive auto-apply beyond `migration_plan` dry-run is conservative;
   match-or-reject enforced; nothing auto-drops.
 

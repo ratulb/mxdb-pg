@@ -39,11 +39,11 @@ from mxdb_pg.net_flare import FlareWire
 
 ## Install
 
-Requires Mojo `1.2.0` and pixi. As a dependency:
+Requires Mojo `1.3.0` and pixi. As a dependency:
 
 ```toml
 [dependencies]
-mojo = "==1.2.0"
+mojo = "==1.3.0"
 mxdb-pg = { git = "https://github.com/ratulb/mxdb-pg", rev = "<pinned-rev>" }
 mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "<pinned-rev>" }
 ```

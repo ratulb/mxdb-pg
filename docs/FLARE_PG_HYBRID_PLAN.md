@@ -61,7 +61,7 @@ Hybrid adoption, staged:
 ## Deferred (after Phase 2)
 
 - `mx-http` flare pin move off the fork (to `bbabd547...`), validated by its
-  suite; `mxcore` lock then resolves one flare for both.
+  suite; `mxloom` lock then resolves one flare for both.
 - Fork docs (archive or discard), `flare_vision` deletion, fork repo
   deletion.
 
@@ -111,6 +111,6 @@ Hybrid adoption, staged:
 - [x] Phase 1 spike + gate
 - [x] Phase 2 adoption + gates
 - [x] package rename `src` -> `mxdb_pg` on this branch (gates rerun green)
-- [ ] Phase B after `mxcore` actor-messaging chunk: merge to main, cut an
-  mxcore branch from actor-messaging, bump pins, rename mxcore imports, run
+- [ ] Phase B after `mxloom` actor-messaging chunk: merge to main, cut an
+  mxloom branch from actor-messaging, bump pins, rename mxloom imports, run
   `pixi run check`, merge, then delete the flare fork

@@ -1,12 +1,12 @@
 <!-- VISION_ALIGNMENT:BEGIN -->
 ## Vision alignment (read first)
 
-**Standing goal:** preserve + advance `mxcore/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
+**Standing goal:** preserve + advance `mxloom/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
 <!-- VISION_ALIGNMENT:END -->
 
 NOTE: historical discussion. Current verified corrections and repo decisions are in `DECISIONS.md`; current spike status is in `NET_SPIKES.md`.
 
-Persistence side of the story is progressing(the schema side). Let's worry about the networking side. 1) We would need net support for db persistence, 2) We would need it for mxcore's remote actor support, 3) We would need it for mxcore to be exposed as networked(http/https/??) service. And we have got - https://github.com/ehsanmok/flare. What do we do? We might repo's full stuff in every case, but cookie cutting things have their own problem!
+Persistence side of the story is progressing(the schema side). Let's worry about the networking side. 1) We would need net support for db persistence, 2) We would need it for mxloom's remote actor support, 3) We would need it for mxloom to be exposed as networked(http/https/??) service. And we have got - https://github.com/ehsanmok/flare. What do we do? We might repo's full stuff in every case, but cookie cutting things have their own problem!
 
 Depend on flare as a pinned, unmodified package, and never copy fragments of it. Put narrow interfaces that you own between flare and your code. I just re-read flare's README, but I haven't looked at its source or run it on your Mojo 1.2.0, so the points that depend on flare's actual API are spikes below.
 
@@ -30,13 +30,13 @@ What each need actually uses
 Need	From flare	Notes
 Postgres (mxdb-pg)	flare.tcp, flare.tls only	A blocking client. No HTTP.
 Remote actors	HttpClient out, HttpServer in	Plain HTTP POST between nodes.
-mxcore as a service	HttpServer, Router, middleware, optional bind_tls	The same server as the actor endpoint.
+mxloom as a service	HttpServer, Router, middleware, optional bind_tls	The same server as the actor endpoint.
 
 Needs 2 and 3 are one server. A remote actor is an authenticated route on the node's HTTP endpoint, with no custom wire protocol. There's a fourth consumer: the coding agent's HTTPS calls to LLM APIs, which is the same outbound HttpClient plus streaming reads.
 
 Where the interfaces go
 mxdb-pg defines a small Wire trait (read and write with deadlines, plus close and a TLS-upgrade hook). The protocol codec has no flare import at all. A net_flare.mojo file is the only place that imports flare. Add a lint that fails if import flare appears anywhere else. This mirrors flare's own check-sans-io discipline, and it keeps flare types out of your public API, so a public user of mxdb-pg doesn't inherit your pin.
-mxcore defines an HttpOut trait (post, get, streaming read) for outbound calls. The inbound side needs no interface of your own, since flare's Handler trait is already one. Handlers are plain structs, so test them with flare's in-process TestClient[H].
+mxloom defines an HttpOut trait (post, get, streaming read) for outbound calls. The inbound side needs no interface of your own, since flare's Handler trait is already one. Handlers are plain structs, so test them with flare's in-process TestClient[H].
 No shared mxnet repo. It would tangle the public/private dependency graph, since mxdb-pg must not depend on a private repo. Each adapter is about 100 lines. Extract one later if the duplication hurts.
 
 The payoff is deterministic simulation. Behind HttpOut you can write a seeded SimNet that drops, duplicates, delays, reorders and partitions requests. Remote-actor correctness then gets tested with no sockets.
@@ -90,7 +90,7 @@ Step 1 needs nothing from flare, so it can run in parallel with the persistence 
 
 Decisions for you
 Do you depend on flare, pinned and unmodified, with a mirror fork, and ban fragment-copying?
-Do the interfaces live per consumer (Wire in mxdb-pg, HttpOut in mxcore), with no mxnet repo?
+Do the interfaces live per consumer (Wire in mxdb-pg, HttpOut in mxloom), with no mxnet repo?
 Is HTTP with XML bodies the first and only remote-actor transport for now?
 Is plain HTTP behind a proxy the default, with mTLS for internode later?
 Do you accept one scheduler thread plus handoff, with all network I/O outside it?

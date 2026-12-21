@@ -2155,19 +2155,28 @@ def set_expired_result[D: DBStore & Movable & Deinitable](
 
 
 def claim_expired_effects[D: DBStore & Movable & Deinitable](
-    mut store: D, now_ms: Int, limit: Int
+    mut store: D, now_ms: Int, limit: Int, reclaim_grace_ms: Int = 2000
 ) raises -> DbResult:
-    """Mark due waiters expired and return them; each row is claimed once."""
+    """Mark due waiters expired and return them; each row is claimed once.
+
+    Also reclaims rows stranded between the claim and the result write
+    (status `expired`, no result, unchanged past the grace) - e.g. a DB
+    outage right after the claim. Without this the parked turn would
+    never resume: the claim only ever selects `intent` rows.
+    """
     var params = List[DbValue]()
     params.append(_num(now_ms))
     params.append(_num(limit))
+    params.append(_num(now_ms - reclaim_grace_ms))
     return store.query(
         String(
             "UPDATE mx_effects SET status = 'expired', updated_ms = $1 "
             "WHERE effect_id IN ("
             "SELECT effect_id FROM mx_effects "
-            "WHERE status = 'intent' AND deadline_ms IS NOT NULL "
-            "AND deadline_ms <= $1 ORDER BY deadline_ms LIMIT $2 "
+            "WHERE (status = 'intent' AND deadline_ms IS NOT NULL "
+            "AND deadline_ms <= $1) "
+            "OR (status = 'expired' AND result IS NULL AND updated_ms <= $3) "
+            "ORDER BY deadline_ms LIMIT $2 "
             "FOR UPDATE SKIP LOCKED) "
             "RETURNING effect_id, actor, peer, deadline_ms"
         ),

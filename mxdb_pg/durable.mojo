@@ -1448,6 +1448,9 @@ def prune_resolved_effects[D: DBStore & Movable & Deinitable](
 
     An `intent` without a completion is an unresolved crash window that needs
     an operator (by design, fail closed), so only terminal rows are pruned.
+    An `expired` row without a result is a half-claimed ask (a failure
+    between the claim and the result write) that the ask sweep reclaims;
+    it is kept until then, like an intent.
     """
     var params = List[DbValue]()
     params.append(_num(older_than_ms))
@@ -1456,7 +1459,8 @@ def prune_resolved_effects[D: DBStore & Movable & Deinitable](
         String(
             "DELETE FROM mx_effects WHERE effect_id IN ("
             "SELECT effect_id FROM mx_effects "
-            "WHERE status IN ('done', 'expired', 'fault') "
+            "WHERE (status IN ('done', 'fault') "
+            "OR (status = 'expired' AND result IS NOT NULL)) "
             "AND COALESCE(updated_ms, created_ms) < $1 "
             "AND COALESCE(updated_ms, created_ms) >= "
             + String(LEGACY_TS_FLOOR_MS)

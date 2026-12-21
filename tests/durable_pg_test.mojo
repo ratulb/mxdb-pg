@@ -310,21 +310,45 @@ def main() raises:
     _ = db.query(
         String(
             "INSERT INTO mx_effects(effect_id, actor, scope, generation, status, "
-            "created_ms, updated_ms) VALUES "
-            "('keep:intent', 'r', '0', 1, 'intent', 1, 1), "
-            "('old:done', 'r', '0', 1, 'done', 1000000001000, 1000000001000), "
-            "('young:done', 'r', '0', 1, 'done', 1000000005000, 1000000005000)"
+            "result, created_ms, updated_ms) VALUES "
+            "('keep:intent', 'r', '0', 1, 'intent', NULL, 1, 1), "
+            "('old:done', 'r', '0', 1, 'done', 'x', 1000000001000, 1000000001000), "
+            "('young:done', 'r', '0', 1, 'done', 'x', 1000000005000, 1000000005000), "
+            "('old:expired', 'r', '0', 1, 'expired', 'x', 1000000001000, 1000000001000), "
+            "('old:stranded', 'r', '0', 1, 'expired', NULL, 1000000001000, 1000000001000)"
         ),
         List[DbValue](),
         5000,
     )
     t.check(
         "resolved effects pruned by age",
-        prune_resolved_effects(db, 1000000002000, 10) == 1,
+        prune_resolved_effects(db, 1000000002000, 10) == 2,
     )
     var left = load_effect_rows_for_actor(db, String("r"))
-    t.check("intent effect kept", len(left) == 2)
-    t.check("young resolved effect kept", left[1][0] == "young:done")
+    var seen = Dict[String, Bool]()
+    for row in left:
+        seen[row[0]] = True
+    t.check("intent effect kept", "keep:intent" in seen)
+    t.check("young resolved effect kept", "young:done" in seen)
+    t.check("half-claimed ask kept for reclaim", "old:stranded" in seen)
+    t.check("three effects left", len(left) == 3)
+
+    # The result write is first-writer-wins: a reclaim racing another
+    # live copy must not overwrite an attached result.
+    t.check(
+        "first expired result written",
+        set_expired_result(db, String("old:stranded"), String("first"), 1000000003000),
+    )
+    t.check(
+        "second expired result is a no-op",
+        not set_expired_result(db, String("old:stranded"), String("second"), 1000000003000),
+    )
+    var fw = load_effect_rows_for_actor(db, String("r"))
+    var kept = String()
+    for row in fw:
+        if row[0] == "old:stranded":
+            kept = row[2]
+    t.check("losing writer changed nothing", kept == "first")
 
     _ = db.query(
         String("DROP SCHEMA IF EXISTS retention_audit_test CASCADE"),
@@ -578,6 +602,13 @@ def main() raises:
         List[DbValue](),
         5000,
     )
+    # A later section reuses conv 'c1'; clear stale rows so this
+    # section is re-runnable in the same database.
+    _ = db.query(
+        String("DELETE FROM mx_transcript WHERE conv_id = 'c1'"),
+        List[DbValue](),
+        5000,
+    )
     _ = db.query(
         String(
             "INSERT INTO mx_transcript(conv_id, seq, role, content_ref, "
@@ -600,9 +631,10 @@ def main() raises:
         List[DbValue](),
         5000,
     )
+    var swept1 = prune_unreferenced_blobs(db, 1000090000000, 10)
     t.check(
         "blob sweep: referenced survive, young/legacy survive",
-        prune_unreferenced_blobs(db, 1000090000000, 10) == 0,
+        swept1 == 0,
     )
     _ = db.query(
         String(
@@ -627,9 +659,10 @@ def main() raises:
         List[DbValue](),
         5000,
     )
+    var swept3 = prune_unreferenced_blobs(db, 1000090000000, 10)
     t.check(
         "blob sweep frees hashes once references are gone",
-        prune_unreferenced_blobs(db, 1000090000000, 10) == 2,
+        swept3 == 2,
     )
     _ = db.query(String("DELETE FROM mx_blobs"), List[DbValue](), 5000)
 

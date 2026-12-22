@@ -268,7 +268,7 @@ struct FakeDurableDB(DBStore, Movable):
                 row.append(DbValue(False, id))
                 result.rows.append(row^)
             return result^
-        if sql.startswith("SELECT status, result, deadline_ms, peer, payload_hash FROM mx_effects"):
+        if sql.startswith("SELECT status, result, deadline_ms, peer, payload_hash"):
             var id = params[0].text
             if id in self.effects:
                 var effect = self.effects[id].copy()
@@ -414,7 +414,7 @@ def test_outbox_and_state_helpers() raises:
     )
     assert_true(_has_sql(store, String("ON CONFLICT(dedupe_key) DO NOTHING")))
     assert_equal(store.last_params[4].text, String("<message/>"))
-    var claimed_opt = claim_outbox(store, String("n1"), 1000)
+    var claimed_opt = claim_outbox(store, String("n1"), String("n1"), 1, 1000, String())
     var claimed = claimed_opt.take()
     assert_equal(claimed[0], String("m1"))
     assert_equal(claimed[3], String("<message/>"))

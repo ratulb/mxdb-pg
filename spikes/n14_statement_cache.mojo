@@ -142,6 +142,7 @@ def _script() -> List[UInt8]:
     _append_empty(out, UInt8(49))
     _append_empty(out, UInt8(50))
     _append_error(out)
+    _append_empty(out, UInt8(51))
     _append_success(out, "SELECT 3")
     return out^
 
@@ -228,7 +229,7 @@ def test_statement_cache_lifecycle() raises:
     assert_equal(retried.status, TX_IDLE)
     assert_equal(
         _tag_string(Span[UInt8, _](pool.slots[slot].client.wire.writes)),
-        "PBDES",
+        "CPBDES",
     )
     pool.release(slot)
 

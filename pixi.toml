@@ -46,7 +46,7 @@ mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ad38d31d0e24c8
 psycopg2-binary = ">=2.9,<3"
 
 [feature.fuzz.dependencies]
-mozz = { git = "https://github.com/ehsanmok/mozz.git", tag = "v0.2.2" }
+mozz = { git = "https://github.com/ehsanmok/mozz.git", tag = "v0.2.3" }
 
 [tasks]
 n0-tcp = "mojo -I . spikes/n0_tcp_echo.mojo"

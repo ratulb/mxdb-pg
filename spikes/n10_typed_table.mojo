@@ -101,7 +101,7 @@ def main() raises:
     assert_equal(rows[0][0].bool_value, True)
     assert_equal(rows[0][1].int_value, -32768)
     assert_equal(rows[0][2].int_value, 2147483647)
-    assert_equal(rows[0][3].int_value, Int.MIN)
+    assert_equal(rows[0][3].int_value, Int.min)
     assert_equal(rows[0][4].kind, TY_FLOAT)
     assert_equal(rows[0][4].float_value, 1.25)
     assert_equal(rows[0][5].float_value, -2500.0)

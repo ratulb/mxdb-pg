@@ -1,9 +1,3 @@
-<!-- VISION_ALIGNMENT:BEGIN -->
-## Vision alignment (read first)
-
-**Standing goal:** preserve + advance `mxloom/docs/VISION.md`. Standalone + composable; no spaghetti; performant; safe; fault-tolerant; reproducible.
-<!-- VISION_ALIGNMENT:END -->
-
 # Remote actor delivery over HTTP (spec; executable reference: tools/remote_sim.py)
 
 Transport: `POST /v1/actors/{to}/messages`, body = the existing `<message id from to type corr seq>` XML.
@@ -19,7 +13,7 @@ The caller's identity is the AUTHENTICATED node (mTLS or bearer token), never a 
 | 5 | seq >= expected + WINDOW | 429 | none (bounds memory) |
 | 6 | already buffered | 202 | none |
 | 7 | unknown actor / body too large | 404 / 413 | **tombstone seq** (stream must not gap), drain |
-| 8 | seq == expected and mailbox full | 429 + Retry-After | none |
+| 8 | seq == expected and mailbox full | 429 | none |
 | 9 | otherwise | 202 | **durable write first**, then drain in order |
 
 `202` is sent only after the durable commit. A crash between commit and response is safe: the sender retries and gets 200.

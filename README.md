@@ -19,8 +19,7 @@ fault-tolerant and reproducible.
 - [Testing](#testing)
 - [Layout](#layout)
 - [Boundaries and conventions](#boundaries-and-conventions)
-- [Status and limits](#status-and-limits)
-- [Further reading](#further-reading)
+- [Limits](#limits)
 
 ## Where it fits
 
@@ -149,6 +148,11 @@ connection: first use sends `Parse`, reuse sends `Bind`/`Describe`/`Execute`,
 eviction sends `Close` with the replacement pipeline, and a server error
 invalidates the entry so it is re-parsed.
 
+We keep our own pool and transaction layer instead of upstream `flare.pg`'s
+`PgPool`: `PgPool` ends any open transaction between calls, while `PostgresDB`
+pins one lease across `BEGIN ... COMMIT`. Upstream's SCRAM client and frontend
+wire encoders are adopted underneath our `Wire`.
+
 ### DBStore
 
 `PostgresDB[W]` (`mxdb_pg/db_store.mojo`) implements `mxpersist.DBStore` over the
@@ -225,9 +229,10 @@ service namespace also gets `mx_meta`, `mx_log`, `mx_txn`, and `mx_lease`.
 ### Durable helpers
 
 `mxdb_pg/durable.mojo` owns the host durability tables and their helpers:
-`mx_meta`, `mx_node_ids`, `mx_outbox`, `mx_inbox`, `mx_effects`,
-`mx_instances`, `mx_replies`, `mx_dead_letters`, `mx_restart_counts`, and
-`mx_lease`.
+`mx_meta`, `mx_node_ids`, `mx_outbox`, `mx_inbox`, `mx_inbox_water`,
+`mx_pair_seq`, `mx_effects`, `mx_effect_attempts`, `mx_instances`,
+`mx_replies`, `mx_dead_letters`, `mx_restart_counts`, `mx_idem_keys`,
+`mx_conv`, `mx_blobs`, `mx_transcript`, `mx_billing_daily`, and `mx_lease`.
 
 ```mojo
 from mxdb_pg.durable import check_durable_schema, init_durable_schema
@@ -294,6 +299,7 @@ and optional `MX_PG_CA`.
 | `pixi run test-lease-pg` | lease acquire/renew/release and epoch fencing | `MX_PG_TEST=1`, `MX_PG_*` |
 | `pixi run test-doc-store-crash-pg` | crash windows around `COMMIT`, tombstone ordering, settlement, replay | `MX_PG_TEST=1`, `MX_PG_*` |
 | `pixi run test-struct-crud-pg` | struct DDL apply plus CRUD, parent/child links, FK integrity | `MX_PG_TEST=1`, `MX_PG_*` |
+| `pixi run test-durable-pg` | durable host tables: schema init/version check, outbox/inbox/effects/replies helpers | `MX_PG_TEST=1`, `MX_PG_*` |
 | `pixi run -e dev test-doc-store-ref-pg` | independent outside-check oracle (raw SQL, request hash, two-writer race) | `MX_PG_TEST=1`, `MX_PG_*`, `psycopg2` |
 | `pixi run n-all` | spikes N0-N14 plus N16/N17 (transport, TLS, SCRAM, typed rows, extended queries, pool, statement cache, durable, DB contract) | Mojo; some tasks generate certs |
 | `pixi run -e fuzz fuzz-all` | fuzz harnesses for SCRAM, wire, typed table, schema metadata, extended query, session state, statement cache | `mozz` |
@@ -328,9 +334,9 @@ is torn and recovery/replay must settle exactly once.
 |---|---|
 | `mxdb_pg/` | the driver package (see the module table below) |
 | `tests/` | fake-backend unit tests, real-Postgres integration tests, crash workers, fixtures |
-| `spikes/` | standalone N0-N14 plus N16/N17 proofs (one file each) |
+| `spikes/` | standalone spike proofs (N0-N14 except N8, plus N16-N18; `n-all` runs N0-N17) |
 | `fuzz/` | mozz fuzz harnesses |
-| `docs/` | vision, networking spike/discussion/decision records, remote-actor protocol |
+| `docs/` | remote-actor protocol spec (`REMOTE_ACTORS.md`) |
 | `tools/` | `struct_ddl.mojo` CLI entry and `remote_sim.py` |
 
 `mxdb_pg/` modules: `ports` (Wire), `net_flare` (network adapter), `pg_wire`
@@ -345,12 +351,14 @@ is torn and recovery/replay must settle exactly once.
   use caller-owned buffers.
 - The scheduler is an in-process struct. Network code never spawns, owns, or
   mutates it; handlers enqueue commands and an owned pump drives it.
-- Do not vendor the network stack; consume a pinned dependency.
+- Do not vendor the network stack; consume a pinned dependency. Flare patches
+  go upstream to `ehsanmok/flare` with tests and a PR before this repo
+  consumes them.
 - No new dependencies or FFI libraries without sign-off.
 - New parsers/codecs need a fuzz harness; new test files must be registered in
   `pixi.toml`.
 
-## Status and limits
+## Limits
 
 - PostgreSQL is the only backend.
 - `PostgresDB.query` accepts a per-call `timeout_ms`, but socket-level
@@ -360,12 +368,3 @@ is torn and recovery/replay must settle exactly once.
   and nested structs are not supported yet (see `mxpersist`).
 - TLS is upgraded in place through `FlareWire`, the only production `Wire`
   adapter.
-
-## Further reading
-
-- `docs/VISION.md` - this repo's vision note.
-- `docs/DECISIONS.md` - networking decisions, driver slice history, document
-  store and step-4 records.
-- `docs/NET_SPIKES.md` - the N0-N14 spike checklist and results.
-- `docs/NET_DISCUSSION.md` - historical networking discussion.
-- `docs/REMOTE_ACTORS.md` - the remote-actor delivery spec.

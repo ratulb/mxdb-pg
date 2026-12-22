@@ -164,7 +164,7 @@ def _decode_value(value: PgValue, meta: ColumnMeta) raises -> TypedValue:
         return out^
     if meta.oid == OID_INT8:
         var out = _typed(TY_INT)
-        out.int_value = _parse_int(value.text, Int.MIN, Int.MAX, "int8")
+        out.int_value = _parse_int(value.text, Int.min, Int.max, "int8")
         return out^
     if meta.oid == OID_FLOAT4:
         var out = _typed(TY_FLOAT)

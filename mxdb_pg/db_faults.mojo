@@ -29,7 +29,7 @@ def sqlstate_of(text: String) -> String:
             return String()
     if end < 0 or end == len(p):
         return String()
-    return String(StringSlice(unsafe_from_utf8=b[len(p) : end]))
+    return String(StringSpan(unsafe_from_utf8=b[len(p) : end]))
 
 
 def _is_integrity(state: String) -> Bool:

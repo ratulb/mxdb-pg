@@ -755,13 +755,13 @@ def main() raises:
 
     # A recorded journal completion is immutable: later bookkeeping may
     # fill intent/pending rows but never overwrite or regress a done row.
-    record_effect_result(
+    _ = record_effect_result(
         db, String("fx:1"), String("actor"), String("0"), 1,
         String("done"), String("first"), 0, String(""), String(""), 0, 0, now,
     )
     var fx = load_effect(db, String("fx:1"))
     t.check("journal result stored", fx.rows[0][0].text == "done" and fx.rows[0][1].text == "first")
-    record_effect_result(
+    _ = record_effect_result(
         db, String("fx:1"), String("actor"), String("0"), 1,
         String("fault"), String("second"), 0, String(""), String(""), 0, 0, now,
     )
@@ -780,7 +780,7 @@ def main() raises:
         db, String("fx:2"), String("actor"), String("0"), 1,
         String("pending"), now,
     )
-    record_effect_result(
+    _ = record_effect_result(
         db, String("fx:2"), String("actor"), String("0"), 1,
         String("done"), String("filled"), 0, String(""), String(""), 0, 0, now,
     )
@@ -1087,7 +1087,7 @@ def main() raises:
             "SELECT timeouts, lates, won, tokens_in "
             "FROM mx_effect_billing WHERE effect_id = $1"
         ),
-        bill_params^,
+        bill_params,
         5000,
     )
     t.check(
@@ -1124,7 +1124,7 @@ def main() raises:
             "SELECT timeouts, lates, tokens_in "
             "FROM mx_effect_billing WHERE effect_id = $1"
         ),
-        bill2_params^,
+        bill2_params,
         5000,
     )
     t.check(
@@ -1166,7 +1166,7 @@ def main() raises:
             "'u', 'live', $1, 1, $2) ON CONFLICT (instance) DO UPDATE "
             "SET lease_until_ms = $1, epoch = 1, updated_ms = $2"
         ),
-        lease_params^,
+        lease_params,
         5000,
     )
     t.check(
@@ -1202,7 +1202,7 @@ def main() raises:
     expire_params.append(DbValue(False, String(now - 1000)))
     _ = db.query(
         String("UPDATE mx_lease SET lease_until_ms = $1 WHERE instance = 'instA'"),
-        expire_params^,
+        expire_params,
         5000,
     )
     t.check(
@@ -1223,7 +1223,7 @@ def main() raises:
             "'u', 'live', $1, 1, $2) ON CONFLICT (instance) DO UPDATE "
             "SET lease_until_ms = $1, epoch = 1, updated_ms = $2"
         ),
-        lease_params2^,
+        lease_params2,
         5000,
     )
     _ = enqueue_outbox(
@@ -1242,7 +1242,7 @@ def main() raises:
     expire_params2.append(DbValue(False, String(now - 1000)))
     _ = db.query(
         String("UPDATE mx_lease SET lease_until_ms = $1 WHERE instance = 'instA'"),
-        expire_params2^,
+        expire_params2,
         5000,
     )
     var ob_b2 = claim_outbox(db, String("node-ob"), String("instB"), 1, now, String())

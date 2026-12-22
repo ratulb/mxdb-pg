@@ -51,9 +51,9 @@ def pg_name(s: String) -> String:
     var b = s.as_bytes()
     if len(b) <= PG_IDENT_MAX:
         return s
-    var head = String(StringSlice(unsafe_from_utf8=b[:54]))
+    var head = String(StringSpan(unsafe_from_utf8=b[:54]))
     var h = _fnv1a64_hex(s)
-    return head + "_" + String(StringSlice(unsafe_from_utf8=h.as_bytes()[:8]))
+    return head + "_" + String(StringSpan(unsafe_from_utf8=h.as_bytes()[:8]))
 
 
 def _sanitize_ident(raw: String) -> String:
@@ -93,9 +93,9 @@ def resolve_pg_schema(service: String, dbschema: String) raises -> String:
         return base^
     var head = base
     if base.byte_length() > 54:
-        head = String(StringSlice(unsafe_from_utf8=base.as_bytes()[:54]))
+        head = String(StringSpan(unsafe_from_utf8=base.as_bytes()[:54]))
     var h = _fnv1a64_hex(raw)
-    return head + "_" + String(StringSlice(unsafe_from_utf8=h.as_bytes()[:8]))
+    return head + "_" + String(StringSpan(unsafe_from_utf8=h.as_bytes()[:8]))
 
 
 def _qname(pg_schema: String, name: String) -> String:

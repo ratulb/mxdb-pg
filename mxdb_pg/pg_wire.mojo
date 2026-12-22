@@ -514,7 +514,7 @@ struct PgClient[W: WireConnect & Deinitable & Movable](Movable):
         self.pending.clear()
         self.offset = 0
         self.statements = StatementCache(self.stmt_capacity)
-        self.connect(stored^, self.port, self.ca_bundle.copy())
+        self.connect(stored, self.port, self.ca_bundle.copy())
 
     def _authenticate(mut self, config: PgConfig) raises:
         var auth_ok = False

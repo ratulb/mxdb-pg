@@ -96,7 +96,7 @@ def _search_path(path: String) raises -> String:
             slash = i
     if slash <= 0:
         return abs^
-    return String(StringSlice(unsafe_from_utf8=b[:slash]))
+    return String(StringSpan(unsafe_from_utf8=b[:slash]))
 
 
 def _split_struct(path: String) -> Tuple[String, String]:
@@ -105,8 +105,8 @@ def _split_struct(path: String) -> Tuple[String, String]:
     for i in range(len(b)):
         if b[i] == 46:
             idx = i
-    var module = String(StringSlice(unsafe_from_utf8=b[:idx]))
-    var type_name = String(StringSlice(unsafe_from_utf8=b[idx + 1 :]))
+    var module = String(StringSpan(unsafe_from_utf8=b[:idx]))
+    var type_name = String(StringSpan(unsafe_from_utf8=b[idx + 1 :]))
     return (module^, type_name^)
 
 

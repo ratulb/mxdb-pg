@@ -841,6 +841,8 @@ def inbox_priors(target: String) -> List[String]:
             out.append(String("new"))
         case "expired":
             out.append(String("processing"))
+        case _:
+            pass
     return out^
 
 

@@ -302,7 +302,7 @@ and optional `MX_PG_CA`.
 | `pixi run test-durable-pg` | durable host tables: schema init/version check, outbox/inbox/effects/replies helpers | `MX_PG_TEST=1`, `MX_PG_*` |
 | `pixi run -e dev test-doc-store-ref-pg` | independent outside-check oracle (raw SQL, request hash, two-writer race) | `MX_PG_TEST=1`, `MX_PG_*`, `psycopg2` |
 | `pixi run n-all` | spikes N0-N14 plus N16/N17 (transport, TLS, SCRAM, typed rows, extended queries, pool, statement cache, durable, DB contract) | Mojo; some tasks generate certs |
-| `pixi run -e fuzz fuzz-all` | fuzz harnesses for SCRAM, wire, typed table, schema metadata, extended query, session state, statement cache | `mozz` |
+| `pixi run -e fuzz fuzz-all` | fuzz harnesses for wire, typed table, schema metadata, extended query, session state, statement cache | `mozz` |
 | `python3 tools/remote_sim.py 300` | remote-actor protocol reference simulation | Python |
 
 ### Real Postgres

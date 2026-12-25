@@ -16,14 +16,14 @@ backend = { name = "pixi-build-mojo", version = "==0.2.10" }
 mojo-compiler = ">=1.3.0"
 flare = { git = "https://github.com/ehsanmok/flare.git", rev = "281e01a8b09019abe4a622e5aac2c58208cec39e" }
 json = { git = "https://github.com/ehsanmok/json.git", tag = "v0.5.0" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "2bd0cf1d737921cef34457bba282b9b9edb01158" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ad38d31d0e24c885a450a1d3fb74e3718c637473" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "980b6662ec41af4e300cc21450fb973b97c9748e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ba06895cd5a2230c27b663ef0d125d0f38b2a47e" }
 
 [package.host-dependencies]
 flare = { git = "https://github.com/ehsanmok/flare.git", rev = "281e01a8b09019abe4a622e5aac2c58208cec39e" }
 json = { git = "https://github.com/ehsanmok/json.git", tag = "v0.5.0" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "2bd0cf1d737921cef34457bba282b9b9edb01158" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ad38d31d0e24c885a450a1d3fb74e3718c637473" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "980b6662ec41af4e300cc21450fb973b97c9748e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ba06895cd5a2230c27b663ef0d125d0f38b2a47e" }
 
 [package.build.config.pkg]
 name = "mxdb_pg"
@@ -32,15 +32,15 @@ path = "mxdb_pg"
 [package.run-dependencies]
 flare = { git = "https://github.com/ehsanmok/flare.git", rev = "281e01a8b09019abe4a622e5aac2c58208cec39e" }
 json = { git = "https://github.com/ehsanmok/json.git", tag = "v0.5.0" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "2bd0cf1d737921cef34457bba282b9b9edb01158" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ad38d31d0e24c885a450a1d3fb74e3718c637473" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "980b6662ec41af4e300cc21450fb973b97c9748e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ba06895cd5a2230c27b663ef0d125d0f38b2a47e" }
 
 [dependencies]
 mojo = "==1.3.0"
 flare = { git = "https://github.com/ehsanmok/flare.git", rev = "281e01a8b09019abe4a622e5aac2c58208cec39e" }
 json = { git = "https://github.com/ehsanmok/json.git", tag = "v0.5.0" }
-mxtree = { git = "https://github.com/ratulb/mxtree", rev = "2bd0cf1d737921cef34457bba282b9b9edb01158" }
-mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ad38d31d0e24c885a450a1d3fb74e3718c637473" }
+mxtree = { git = "https://github.com/ratulb/mxtree", rev = "980b6662ec41af4e300cc21450fb973b97c9748e" }
+mxpersist = { git = "https://github.com/ratulb/mxpersist", rev = "ba06895cd5a2230c27b663ef0d125d0f38b2a47e" }
 
 [feature.dev.pypi-dependencies]
 psycopg2-binary = ">=2.9,<3"
